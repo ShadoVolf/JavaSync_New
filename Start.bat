@@ -1,0 +1,1 @@
+java -Xmx1024m -jar C:\JavaSync2\JavaSync2.jar 

@@ -1,0 +1,133 @@
+/*
+ * To change this license header, choose License Headers in Project Properties.
+ * To change this template file, choose Tools | Templates
+ * and open the template in the editor.
+ */
+package javasync2;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Timer;
+import java.util.TimerTask;
+import java.util.Vector;
+
+/**
+ *
+ * @author dima
+ */
+public class Runs_Sync extends TimerTask{
+private  HashMap OptionsPro;
+private final  String ID;
+private final  String server;
+private final  int port;
+    Runs_Sync (String ID,String Server,int ServerPort){
+        this.ID=ID;
+        utyl u = new utyl();   
+        HashMap s=OptionsSync.getServer();
+        server=s.get("IP").toString();
+        port=Integer.valueOf(s.get("Port").toString());
+       OptionsPro=u.LoadOptions(ID);
+    }
+    @Override
+    public void run() {   
+        testRunFiles();
+    }
+
+    private void testRunFiles(){
+      ClassConstants.set_Runs_Sync();
+             if (ClassConstants.getStatus()){
+                    ClassConstants.setStatus(false);
+                    utyl u = new utyl();
+                    OptionsPro=u.LoadOptions(ID);
+                    String MType=u.getMachineType(ID);
+                    String Serial= OptionsSync.getConfig().get("serial#").toString();
+                    String M_ID=u.getMachineID(ID);
+                        if (MType!=null & M_ID!=null){
+                                if (!MType.equals("8")){
+                                    Vector files = new Vector();
+                                        if (MType.equals("1")){
+                                            files.addElement("Current1.mdb");
+                                            files.addElement("Current2.mdb");
+                                            }
+                                        else if (MType.equals("2")){
+                                            files.addElement("TTSProduction.mdb");  
+                                        }
+            
+                                         for (Iterator it = files.iterator(); it.hasNext();) {
+                                              String path=OptionsPro.get("RunFile").toString();
+                                              String file = it.next().toString();
+                                              File f = new File(path+"\\"+file);
+                                                if (f.exists()&f.canRead()){
+                                                    LocalFileSearch search = new LocalFileSearch();
+                                                    HashMap MD5=search.GetMD5String(path+"\\"+file);
+                                                    if(isUpdate(MD5.get("MD5").toString(),file,M_ID)){
+                                                            long Size=f.length();
+                                                            byte[] fileInArray = new byte[(int)Size];
+                                                            try {
+                                                                FileInputStream fstream = new FileInputStream(path+"\\"+file);
+                                                                fstream.read(fileInArray);
+                                                                HashMap send = new HashMap();
+                                                                send.put("File", fileInArray);
+                                                                send.put("ID", ID);
+                                                                send.put("Name", file);
+                                                                send.put("M_ID", M_ID);
+                                                                send.put("MD5",MD5.get("MD5").toString());
+                                                                send.put("Size",MD5.get("Size").toString());
+                                                                boolean send_B=sendFile(send);
+                                                                  if (!send_B){
+                                                                       String mes="Не удачная отправка Run file установка № "+Serial+" файл "+file;
+                                                                        u.SendError(mes);  
+                                                                    }
+                            
+                                                            } 
+                                                            catch (IOException ex) {
+                                                                  String mes="Не удается прочитать Run file установка № "+Serial+" файл "+file;
+                                                                  u.SendError(mes);
+                                                                  ClassConstants.setStatus(true);
+                                                                  }   
+                                                    }
+                    
+                                                }
+                                            }
+            
+                                        }               
+        
+                                    }
+                                    else {
+         
+                                    }
+                                     ClassConstants.setStatus(true); 
+                                }
+                                 else {
+                                     //runTimer(10000);
+                                         }
+       
+     // System.out.println("Run Finish"); 
+    }
+    private boolean isUpdate(String MD5,String FileName,String M_ID){
+        boolean f=false;
+        HashMap temp= new HashMap();
+        temp.put("MD5", MD5);
+        temp.put("Name", FileName);
+        temp.put("M_ID", M_ID);
+        ServletCom t=  new ServletCom("isUpdateRF",server,port);
+        Object g=t.SendData(temp);
+        if (g!=null){
+            f=(Boolean)g;
+        }
+        return f;
+    }
+    private boolean sendFile(HashMap File){
+        boolean f=false;
+        ServletCom t=  new ServletCom("UploadRunFile",server,port);
+        Object g=t.SendData(File);
+        if (g!=null){
+            f=(Boolean)g;
+        }
+ 
+        return f;
+    }
+}

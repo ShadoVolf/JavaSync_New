@@ -1,0 +1,193 @@
+
+/*
+ * To change this license header, choose License Headers in Project Properties.
+ * To change this template file, choose Tools | Templates
+ * and open the template in the editor.
+ */
+package javasync2;
+
+
+import ConfigUtils.Config_Template;
+import java.util.HashMap;
+import java.util.Timer;
+import ConfigUtils.ReadConfig;
+import ConfigUtils.WriteConfig;
+import java.io.File;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import updateutils.Update;
+
+
+
+/**
+ *
+ * @author dima
+ */
+public class JavaSync2 {
+
+    /**
+     * @param args the command line arguments
+     */
+  private static String ServerIP="";
+  private static int ServerPort=0;
+  private static String ID;
+  private static String Serial;
+  private static HashMap OptionsPro;
+  private static LinkedHashMap Config;
+  private static HashMap StatusID;
+  
+    public static void main(String[] args) {
+        
+
+    //Загрузка файла конфигурации
+        String  ConfigName=WriteConfig.GetFullPath("Sync", "");
+        File f1= new File(ConfigName); 
+//Проверяем наличие файла если его нет создаем из шаблона     
+        if (!f1.exists()){
+         WriteConfig wr =new WriteConfig(ConfigName);
+         wr.CreateFromTemplate(Config_Template.getTemplate("Sync2"));
+        }
+//Проверяем соответсвие файла шаблону
+        else {
+            if (!ReadConfig.TestConfig("Sync2", "Sync", "")){
+               f1.delete();
+                WriteConfig wr =new WriteConfig(ConfigName);
+                wr.CreateFromTemplate(Config_Template.getTemplate("Sync2"));
+            }
+        }
+//Читаем файл конфигурации     
+      try {
+          Config=ReadConfig.Read("Sync", "");
+          OptionsSync.setConfig(Config);
+      } catch (IOException ex) {
+          Logger.getLogger(JavaSync2.class.getName()).log(Level.SEVERE, null, ex);
+      }
+   if (!Config.get("Serial#").toString().contains("###")){   // Проверяем установлен ли серийный номер в конфигурационом файле
+      Connection.TestServers(Config);
+      Connection.printServersTable();
+        ClassConstants.setStatus(true);
+      //*****************************************************************************************  
+        HashMap server=OptionsSync.getServer();
+        
+       ServerIP=server.get("IP").toString();
+       ServerPort=Integer.valueOf(server.get("Port").toString());
+       if (utyl.isXP()){
+         System.out.println("Connection....   "+ServerIP+"  PORT:"+ ServerPort);   
+       }
+       else {
+         System.out.println("\u001B[32m"+"Connection....  \u001B[34mIP "+ServerIP+"  PORT:"+ ServerPort);  
+       }
+        
+       utyl u = new utyl();
+        ID=u.getID();
+        //**Проверяем наличие файла с настройками
+        File Op_file = new File("RegPaths.info");
+        
+        if (Op_file.exists() & OptionsSync.getStatusID().equals("Work")){
+            ArrayList op = new ArrayList();
+            op = CSV.readOptions("RegPaths.info");
+            if (u.UpdateOptions(ID, op)){
+               u.SendError("Опции программы обновлены из локального файла "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal()); 
+               System.out.println("Options succefuly updated please restart program...");
+               Op_file.delete();
+               System.exit(0);
+               
+            }
+            
+        }
+        Serial=OptionsSync.getConfig().get("Serial#").toString();
+        u.SendError("Проверка обновления "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
+         if(utyl.isXP()){
+            System.out.println("Update...");
+        }
+        else {
+          System.out.println("\u001B[32mUpdate...");  
+        }
+
+            
+       // Проверка обновления
+        
+        Update up_1 = new Update(ID, "HTTP",ServerIP,ServerPort); 
+        ArrayList update_list =up_1.getFilesList(utyl.getIPLocal());//Получаем список файлов для обновления
+        update_list = up_1.getFilesINF(update_list);
+        utyl.printTableUpdateFilesList(update_list);
+        ArrayList files = up_1.getFilesUpdated(update_list, utyl.getIPLocal());
+        ArrayList out =up_1.SaveUpdatedFiles(files);
+       
+        if (out.size()>0){
+          CSV.write(out, "Update.info");  
+  
+        System.err.println("Program out of date. Please restart...");
+        //System.exit(0);
+       
+        }
+        else {
+            File rf=  new File("Update.info");   //Если обновлений не найдено удаляем файл
+            if (rf.exists()){
+                rf.delete();
+            }
+        }
+        
+         
+
+        u.SendError("Запуск программы синхронизации ID "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
+        if(utyl.isXP()){
+            System.out.println("Sync ID "+ID+" Serial  "+Serial+" IP "+utyl.getIPLocal());
+        }
+        else {
+          System.out.println("\u001B[32m"+"Sync ID "+ID+" Serial  "+Serial+" IP "+utyl.getIPLocal());  
+        }
+        
+        
+        OptionsPro=u.LoadOptions(ID);
+        if (OptionsPro!=null){
+         u.SendError("Опции программы загружены ID "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+u.getIPLocal());
+         utyl.printTableOptions(OptionsPro);//Печатаем таблицу настроек**************************************************************************
+   
+         if (!u.getMachineType(ID).equals("8")){
+             if(OptionsPro.get("RunsFilesSyncronization").toString().equals("1")){
+                     Timer Run_S = new Timer();
+                     Runs_Sync r = new Runs_Sync(ID,ServerIP,ServerPort);
+                     Run_S.schedule(r, 15000,Integer.valueOf(OptionsPro.get("Time").toString())*1000*10);
+             }
+             else {
+                     // System.out.println("Run files syncronization not run");   
+             }
+         }
+         else{
+             System.out.println("Run files syncronization not run");
+         }
+         if(OptionsPro.get("SetupFilesSyncronization").toString().equals("1")){
+         Timer Run_Sync_Setup= new Timer();
+         syncSetupFiles syncSetup= new syncSetupFiles(ID,ServerIP,ServerPort);
+         Run_Sync_Setup.schedule(syncSetup, 30000,Integer.valueOf(OptionsPro.get("Time").toString())*1000*5);
+         }
+         else {
+           //System.out.println("Setup files syncronization not run");  
+         }
+        }
+        System.out.println();
+        System.out.print("\u001B[32mSynchronization started.....");
+        Timer timer = new Timer();
+        SyncFiles sync = new SyncFiles(ID,ServerIP,ServerPort);
+        timer.schedule(sync, 5000, Integer.valueOf(OptionsPro.get("Time").toString())*1000); 
+        
+       /* Timer a_timer = new Timer();
+        AccidentTimer ac = new AccidentTimer();
+        a_timer.scheduleAtFixedRate(ac, 60*1000, 5*60*1000);
+       */ 
+    }
+   else {
+     System.out.print(Color.RED);
+     System.out.print("Equipmenr serial # not set, change config file");
+     System.out.print(Color.RESET);
+   }
+  }
+
+    
+}
