@@ -3,7 +3,7 @@
   "Serial": "76648",
   "IP": "172.16.23.15",
   "Type": "JavaSync2",
-  "Date": "2026-12-04 13:46:56",
+  "Date": "2026-12-04 13:53:54",
   "Options": {
     "SetupFiltr": ".+\\.qcc",
     "Filtr": ".+\\.mdb",
