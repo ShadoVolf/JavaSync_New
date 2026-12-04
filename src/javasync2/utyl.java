@@ -485,12 +485,15 @@ private void ChangeServer(){
           long t0 = System.currentTimeMillis();
           Object t=Send.Data(ID, "LoadOptions", ServerIP, ServerPort);
           long dt = System.currentTimeMillis() - t0;
-          JavaSync2.TimingLog("LoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
           if (t!=null){
               data=(HashMap)t;
               ClassConstants.set_Options(data);
+              // Применяем Timing_ON до печати, чтобы выключенный флаг сразу глушил лог
+              JavaSync2.applyTimingFromOptions(data);
           }
+          JavaSync2.TimingLog("LoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
       } else {
+          JavaSync2.applyTimingFromOptions(data);
           JavaSync2.TimingLog("LoadOptions из кэша ClassConstants");
       }
       return data;
@@ -505,15 +508,17 @@ private void ChangeServer(){
       long t0 = System.currentTimeMillis();
       Object t=Send.Data(ID, "LoadOptions", ServerIP, ServerPort);
       long dt = System.currentTimeMillis() - t0;
-      JavaSync2.TimingLog("ForceLoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
       if (t!=null){
-      data=(HashMap)t;
-      ClassConstants.set_Options(data);
+          data=(HashMap)t;
+          ClassConstants.set_Options(data);
+          JavaSync2.applyTimingFromOptions(data);
       }
       else {
-       data = ClassConstants.get_Options();
-       SendError("Ошибка обновления опций программы ID "+getID()); 
+          data = ClassConstants.get_Options();
+          JavaSync2.applyTimingFromOptions(data);
+          SendError("Ошибка обновления опций программы ID "+getID()); 
       }
+      JavaSync2.TimingLog("ForceLoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
       return data;
   }
  /**

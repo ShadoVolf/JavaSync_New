@@ -37,8 +37,24 @@ public class JavaSync2 {
      * Выводит в консоль этап загрузки с накопительным временем от старта программы
      * @param Stage название этапа
      */
-    /** Включение/отключение таймингов: параметр Timing_ON из БД (1/0) */
-    public static boolean TimingEnabled = true;
+    /**
+     * Включение/отключение таймингов: параметр Timing_ON (1/0).
+     * По умолчанию выключено — ничего не печатаем, пока явно не включили
+     * из локального JSON или опций с сервера.
+     */
+    public static boolean TimingEnabled = false;
+
+    /**
+     * Применяет флаг Timing_ON из карты опций (1 = вкл, 0 / нет ключа = выкл).
+     * Вызывать сразу после загрузки опций, до любых TimingLog.
+     */
+    public static void applyTimingFromOptions(HashMap options) {
+        if (options != null && options.containsKey("Timing_ON")) {
+            TimingEnabled = !options.get("Timing_ON").toString().trim().equals("0");
+        } else {
+            TimingEnabled = false;
+        }
+    }
 
     /**
      * Выводит в консоль этап загрузки с накопительным временем от старта программы
@@ -65,12 +81,9 @@ public class JavaSync2 {
   
     public static void main(String[] args) {
         
-    //Включение/отключение таймингов: начальное значение берем из локального JSON,
+    //Включение/отключение таймингов: начальное значение из локального JSON,
     //после загрузки опций из БД значение уточняется (параметр Timing_ON 1/0)
-        HashMap BootOptions = LocalRegSettings.getOptions();
-        if (BootOptions != null && BootOptions.containsKey("Timing_ON")){
-            TimingEnabled = !BootOptions.get("Timing_ON").toString().trim().equals("0");
-        }
+        applyTimingFromOptions(LocalRegSettings.getOptions());
 
     //Загрузка файла конфигурации
         String  ConfigName=WriteConfig.GetFullPath("Sync", "");
@@ -144,23 +157,18 @@ public class JavaSync2 {
         TimingLog("Проверка локального файла опций завершена");
         Serial=OptionsSync.getConfig().get("Serial#").toString();
        //Загружаем опции программы один раз: по ним определяются AutoUpdate и Timing_ON
-        TimingLog("Перед LoadOptions (PreOptions)");
         HashMap PreOptions = u.LoadOptions(ID);
-        TimingLog("После LoadOptions (PreOptions)");
         if (PreOptions == null){
             //Сервер недоступен - используем локальные настройки из JSON
             PreOptions = ClassConstants.get_Options();
-            TimingLog("PreOptions взяты из ClassConstants (сервер недоступен)");
         }
+        // Сразу применяем Timing_ON из загруженных опций — до любых TimingLog
+        applyTimingFromOptions(PreOptions);
         boolean AutoUpdateEnabled = true;
         if (PreOptions != null && PreOptions.containsKey("AutoUpdate")){
             if (PreOptions.get("AutoUpdate").toString().trim().equals("0")){
                 AutoUpdateEnabled = false;
             }
-        }
-       //Включение/отключение таймингов параметром Timing_ON из БД (1/0)
-        if (PreOptions != null && PreOptions.containsKey("Timing_ON")){
-            TimingEnabled = !PreOptions.get("Timing_ON").toString().trim().equals("0");
         }
         TimingLog("Опции программы загружены (AutoUpdate=" + (AutoUpdateEnabled ? "1" : "0") + ")");
         // Один лог при старте (async) — дублирующие SendLOG/SendError убраны,

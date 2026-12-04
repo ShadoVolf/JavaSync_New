@@ -3,8 +3,9 @@
   "Serial": "76648",
   "IP": "172.16.23.15",
   "Type": "JavaSync2",
-  "Date": "2026-12-04 13:53:54",
+  "Date": "2026-12-04 16:05:57",
   "Options": {
+    "Timing_ON": "0",
     "SetupFiltr": ".+\\.qcc",
     "Filtr": ".+\\.mdb",
     "CalibratonDirectory": "E:\\W2200_76648",

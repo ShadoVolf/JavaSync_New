@@ -7,3 +7,7 @@
 *.class
 build/classes/javasync2/utyl.class
 build/classes/javasync2/JavaSync2.class
+*.class
+*.java
+/build
+/build
