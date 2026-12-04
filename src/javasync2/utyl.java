@@ -286,6 +286,12 @@ private void ChangeServer(){
   }
   
   public String getID(){
+      //ID не меняется во время работы программы - используем кэш, чтобы
+      //не выполнять сетевой запрос getProgramID при каждом SendError/SendLOG
+      String CachedID=ClassConstants.get_ID();
+      if (CachedID!=null && CachedID.length()>0){
+          return CachedID;
+      }
        String ID = "";
        String Serial=OptionsSync.getConfig().get("Serial#").toString(); 
         HashMap temp = new HashMap();      
