@@ -68,6 +68,7 @@ public class ServletCom {
     /**
      * Sends a serialized object to the servlet and reads the response object.
      * Always flushes/closes streams. Logs exceptions to stderr (and optionally via utyl if available).
+     * Logs request duration when JavaSync2.TimingEnabled is true.
      *
      * @return response object, or null on network/serialization error
      */
@@ -75,6 +76,8 @@ public class ServletCom {
         Object result = null;
         ObjectOutputStream oos = null;
         ObjectInputStream ois = null;
+        long t0 = System.currentTimeMillis();
+        String target = servlet + " @ " + Host + ":" + Port;
         try {
             URLConnection con = getServletConnection();
             OutputStream outstream = con.getOutputStream();
@@ -89,8 +92,8 @@ public class ServletCom {
             ois = new ObjectInputStream(instr);
             result = ois.readObject();
         } catch (IOException ex) {
-            System.err.println("[ServletCom] IO error calling " + servlet
-                    + " @ " + Host + ":" + Port + " — " + ex.getClass().getSimpleName()
+            System.err.println("[ServletCom] IO error calling " + target
+                    + " — " + ex.getClass().getSimpleName()
                     + ": " + ex.getMessage());
             ex.printStackTrace(System.err);
         } catch (ClassNotFoundException ex) {
@@ -98,7 +101,7 @@ public class ServletCom {
                     + " — " + ex.getMessage());
             ex.printStackTrace(System.err);
         } catch (Exception ex) {
-            System.err.println("[ServletCom] Unexpected error calling " + servlet
+            System.err.println("[ServletCom] Unexpected error calling " + target
                     + " — " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
             ex.printStackTrace(System.err);
         } finally {
@@ -107,6 +110,12 @@ public class ServletCom {
             }
             if (ois != null) {
                 try { ois.close(); } catch (IOException ignore) { }
+            }
+            long dt = System.currentTimeMillis() - t0;
+            if (JavaSync2.TimingEnabled) {
+                System.out.println("[TIMING] +" + (System.currentTimeMillis() - JavaSync2.ProgramStartMs)
+                        + " ms | request " + dt + " ms → " + target
+                        + (result == null ? " (null/error)" : " OK"));
             }
         }
         return result;

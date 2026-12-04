@@ -144,10 +144,13 @@ public class JavaSync2 {
         TimingLog("Проверка локального файла опций завершена");
         Serial=OptionsSync.getConfig().get("Serial#").toString();
        //Загружаем опции программы один раз: по ним определяются AutoUpdate и Timing_ON
+        TimingLog("Перед LoadOptions (PreOptions)");
         HashMap PreOptions = u.LoadOptions(ID);
+        TimingLog("После LoadOptions (PreOptions)");
         if (PreOptions == null){
             //Сервер недоступен - используем локальные настройки из JSON
             PreOptions = ClassConstants.get_Options();
+            TimingLog("PreOptions взяты из ClassConstants (сервер недоступен)");
         }
         boolean AutoUpdateEnabled = true;
         if (PreOptions != null && PreOptions.containsKey("AutoUpdate")){
@@ -159,10 +162,13 @@ public class JavaSync2 {
         if (PreOptions != null && PreOptions.containsKey("Timing_ON")){
             TimingEnabled = !PreOptions.get("Timing_ON").toString().trim().equals("0");
         }
-        TimingLog("Опции программы загружены");
-        u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
+        TimingLog("Опции программы загружены (AutoUpdate=" + (AutoUpdateEnabled ? "1" : "0") + ")");
+        // Один лог при старте (async) — дублирующие SendLOG/SendError убраны,
+        // чтобы не плодить 4× ~21 с запросов к медленным Log/Error servlet'ам
+        u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial
+                +" Текущий IP адрес "+utyl.getIPLocal()
+                +" AutoUpdate="+(AutoUpdateEnabled ? "1" : "0"));
         if (AutoUpdateEnabled){
-        u.SendError("Проверка обновления "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
         if(utyl.isXP()){
             System.out.println("Update...");
         }
@@ -173,10 +179,14 @@ public class JavaSync2 {
         try {
         Update up_1 = new Update(ID, "HTTP",ServerIP,ServerPort); 
         ArrayList update_list =up_1.getFilesList(utyl.getIPLocal());//Получаем список файлов для обновления
+        TimingLog("getFilesList завершён");
         update_list = up_1.getFilesINF(update_list);
+        TimingLog("getFilesINF завершён");
         utyl.printTableUpdateFilesList(update_list);
         ArrayList files = up_1.getFilesUpdated(update_list, utyl.getIPLocal());
+        TimingLog("getFilesUpdated завершён");
         ArrayList out =up_1.SaveUpdatedFiles(files);
+        TimingLog("SaveUpdatedFiles завершён");
        
         if (out.size()>0){
           CSV.write(out, "Update.info");  
@@ -200,7 +210,6 @@ public class JavaSync2 {
         }
         else {
             //Автообновление отключено - удаляем старый файл обновления если есть
-            u.SendLOG("Автообновление программы отключено параметром AutoUpdate=0 ID "+ID+" Серийный номер установки "+Serial+" IP "+utyl.getIPLocal());
             System.out.println("Auto update disabled by option AutoUpdate=0");
             File rf_old=  new File("Update.info");
             if (rf_old.exists()){
@@ -208,10 +217,7 @@ public class JavaSync2 {
             }
             TimingLog("Проверка обновлений пропущена (AutoUpdate=0)");
         }
-        
-         
 
-        u.SendError("Запуск программы синхронизации ID "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
         if(utyl.isXP()){
             System.out.println("Sync ID "+ID+" Serial  "+Serial+" IP "+utyl.getIPLocal());
         }
@@ -220,11 +226,12 @@ public class JavaSync2 {
         }
         
         
+        TimingLog("Перед LoadOptions (OptionsPro)");
         OptionsPro=u.LoadOptions(ID);
+        TimingLog("После LoadOptions (OptionsPro)");
         if (OptionsPro!=null){
          //Обновляем локальный JSON файл настроек регистрации
          LocalRegSettings.save(ID, Serial, utyl.getIPLocal(), "JavaSync2", OptionsPro);
-         u.SendError("Опции программы загружены ID "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+u.getIPLocal());
          utyl.printTableOptions(OptionsPro);//Печатаем таблицу настроек**************************************************************************
    
          if (!u.getMachineType(ID).equals("8")){

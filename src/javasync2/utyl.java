@@ -298,7 +298,10 @@ private void ChangeServer(){
        temp.put("IP", getIPLocal());
        temp.put("Type", "JavaSync2");
        temp.put("Serial", Serial);
+      long t0 = System.currentTimeMillis();
       Object te = Send.Data(temp,"getProgramID", ServerIP, ServerPort);
+      long dt = System.currentTimeMillis() - t0;
+      JavaSync2.TimingLog("getProgramID (" + dt + " ms) → " + (te != null ? te.toString() : "null"));
       if (te!=null)
         {
           ID=te.toString();
@@ -323,7 +326,10 @@ private void ChangeServer(){
         }
         //Локальных настроек нет - выполняем регистрацию на сервере
         temp.put("Serial", Serial);
+         long tReg = System.currentTimeMillis();
          Object tt=Send.Data(temp,"RegProgramID", ServerIP, ServerPort);
+         long dtReg = System.currentTimeMillis() - tReg;
+         JavaSync2.TimingLog("RegProgramID (" + dtReg + " ms) → " + (tt != null ? tt.toString() : "null"));
          if (tt!=null){
            ID=tt.toString();
          }
@@ -382,8 +388,11 @@ private void ChangeServer(){
       out.put("ID", ID);
       out.put("Options", data);
       out.put("Command", "UpdateOptions");
+      long t0 = System.currentTimeMillis();
       HashMap te = (HashMap)Send.Data(out,"Programs", ServerIP, ServerPort);
-      if (te.get("Status").toString().equals("True")){
+      long dt = System.currentTimeMillis() - t0;
+      JavaSync2.TimingLog("UpdateOptions/Programs (" + dt + " ms) → " + (te != null ? "OK" : "null"));
+      if (te != null && te.get("Status") != null && te.get("Status").toString().equals("True")){
           result=  true;
       }
       else {
@@ -392,59 +401,75 @@ private void ChangeServer(){
       return result;
   }
   /**
-   * Отправка сообщений об ошибке выполнения
+   * Отправка сообщений об ошибке выполнения.
+   * Асинхронно (fire-and-forget): не блокирует старт/синхронизацию,
+   * т.к. ErrorLog_Servlet на сервере может занимать ~20 с.
    * @param Messag
    * @return 
    */
   public  boolean SendError(String Messag){
-      boolean result=false;
       try {
-          HashMap temp = new HashMap();
-          String ID=getID();
+          final HashMap temp = new HashMap();
+          final String ID = getID();
           temp.put("ID", ID);
           temp.put("IP", getIPLocal());
           temp.put("Type", "Sync");
           temp.put("Date", getDateTimeString());
           temp.put("Message", Messag);
-          String Serial=OptionsSync.getConfig().get("Serial#").toString();
-          String From =Serial+"@npk2.morion";
-          temp.put("FROM", From);
-          Send.Data(temp, "ErrorLog_Servlet", ServerIP, ServerPort);
-          result=true;
-      }
-      catch (Exception ex){
+          String Serial = OptionsSync.getConfig().get("Serial#").toString();
+          temp.put("FROM", Serial + "@npk2.morion");
+          final String ip = ServerIP;
+          final int port = ServerPort;
+          new Thread(new Runnable() {
+              public void run() {
+                  long t0 = System.currentTimeMillis();
+                  Object resp = Send.Data(temp, "ErrorLog_Servlet", ip, port);
+                  long dt = System.currentTimeMillis() - t0;
+                  JavaSync2.TimingLog("ErrorLog_Servlet async (" + dt + " ms) → "
+                          + (resp != null ? "OK" : "null"));
+              }
+          }, "SendError-async").start();
+          return true;
+      } catch (Exception ex) {
           System.err.println("Error of sending Message");
+          return false;
       }
-         
-      return result;
   }
   /**
-   * Отправка лог сообщений
+   * Отправка лог сообщений.
+   * Асинхронно (fire-and-forget): не блокирует старт/синхронизацию,
+   * т.к. Log_Servlet на сервере может занимать ~20 с.
    * @param Messag
    * @return 
    */
    public  boolean SendLOG(String Messag){
-      boolean result=false;
       try {
-          HashMap temp = new HashMap();
-          String ID=getID();
+          final HashMap temp = new HashMap();
+          final String ID = getID();
           temp.put("ID", ID);
           temp.put("IP", getIPLocal());
           temp.put("Type", "Sync");
           temp.put("Date", getDateTimeString());
           temp.put("Message", Messag);
           temp.put("LogType", "Sync_LOG");
-          String Serial=OptionsSync.getConfig().get("Serial#").toString();
-          String From =Serial+"@npk2.morion";
-          temp.put("FROM", From);
-          Send.Data(temp, "Log_Servlet", ServerIP, ServerPort);
-          result=true;
-      }
-      catch (Exception ex){
+          String Serial = OptionsSync.getConfig().get("Serial#").toString();
+          temp.put("FROM", Serial + "@npk2.morion");
+          final String ip = ServerIP;
+          final int port = ServerPort;
+          new Thread(new Runnable() {
+              public void run() {
+                  long t0 = System.currentTimeMillis();
+                  Object resp = Send.Data(temp, "Log_Servlet", ip, port);
+                  long dt = System.currentTimeMillis() - t0;
+                  JavaSync2.TimingLog("Log_Servlet async (" + dt + " ms) → "
+                          + (resp != null ? "OK" : "null"));
+              }
+          }, "SendLOG-async").start();
+          return true;
+      } catch (Exception ex) {
           System.err.println("Error of sending Message");
+          return false;
       }
-         
-      return result;
   }
    
   
@@ -457,11 +482,16 @@ private void ChangeServer(){
       HashMap data;
       data = ClassConstants.get_Options();
       if (data==null){
-      Object t=Send.Data(ID, "LoadOptions", ServerIP, ServerPort);
-      if (t!=null){
-      data=(HashMap)t;
-      ClassConstants.set_Options(data);
-      }
+          long t0 = System.currentTimeMillis();
+          Object t=Send.Data(ID, "LoadOptions", ServerIP, ServerPort);
+          long dt = System.currentTimeMillis() - t0;
+          JavaSync2.TimingLog("LoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
+          if (t!=null){
+              data=(HashMap)t;
+              ClassConstants.set_Options(data);
+          }
+      } else {
+          JavaSync2.TimingLog("LoadOptions из кэша ClassConstants");
       }
       return data;
   }
@@ -472,7 +502,10 @@ private void ChangeServer(){
    */
   public HashMap ForceLoadOptions(String ID){
        HashMap data;
+      long t0 = System.currentTimeMillis();
       Object t=Send.Data(ID, "LoadOptions", ServerIP, ServerPort);
+      long dt = System.currentTimeMillis() - t0;
+      JavaSync2.TimingLog("ForceLoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
       if (t!=null){
       data=(HashMap)t;
       ClassConstants.set_Options(data);
@@ -534,7 +567,10 @@ private void ChangeServer(){
   }
   public  boolean setStatus(String ID){
       boolean f;
+     long t0 = System.currentTimeMillis();
      Object tt = Send.Data(ID, "setStatus", ServerIP, ServerPort);
+     long dt = System.currentTimeMillis() - t0;
+     JavaSync2.TimingLog("setStatus (" + dt + " ms) ID=" + ID + " → " + (tt != null ? tt.toString() : "null"));
      String res="";
      if (tt!=null){
        res=tt.toString();  
@@ -555,14 +591,19 @@ private void ChangeServer(){
      HashMap result;
      result=ClassConstants.get_Machine();
      if (result==null){
-     Object temp = Send.Data(ID, "getMachineServlet", ServerIP, ServerPort);  
-     if (temp!=null){
-         result=(HashMap)temp;
-         ClassConstants.set_Machine(result);
-     }
-     else {
-          SendError("Не возможно определить тип установки ID " +getID());   
-     }
+         long t0 = System.currentTimeMillis();
+         Object temp = Send.Data(ID, "getMachineServlet", ServerIP, ServerPort);
+         long dt = System.currentTimeMillis() - t0;
+         JavaSync2.TimingLog("getMachineServlet (" + dt + " ms) ID=" + ID + (temp == null ? " → null" : " → OK"));
+         if (temp!=null){
+             result=(HashMap)temp;
+             ClassConstants.set_Machine(result);
+         }
+         else {
+              SendError("Не возможно определить тип установки ID " +getID());   
+         }
+     } else {
+         JavaSync2.TimingLog("getMachine из кэша ClassConstants");
      }
      return result;
  }
