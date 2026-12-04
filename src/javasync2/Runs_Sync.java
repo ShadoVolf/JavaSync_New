@@ -45,6 +45,7 @@ private final  int port;
                     String MType=u.getMachineType(ID);
                     String Serial= OptionsSync.getConfig().get("serial#").toString();
                     String M_ID=u.getMachineID(ID);
+                    int sentCount=0;
                         if (MType!=null & M_ID!=null){
                                 if (!MType.equals("8")){
                                     Vector files = new Vector();
@@ -80,7 +81,10 @@ private final  int port;
                                                                   if (!send_B){
                                                                        String mes="Не удачная отправка Run file установка № "+Serial+" файл "+file;
                                                                         u.SendError(mes);  
-                                                                    }
+                                                                  }
+                                                                  else {
+                                                                      sentCount++;
+                                                                  }
                             
                                                             } 
                                                             catch (IOException ex) {
@@ -99,6 +103,9 @@ private final  int port;
                                     else {
          
                                     }
+                                        if (sentCount>0){
+                                            u.SendLOG("Цикл синхронизации Run файлов завершен ID "+ID+" отправлено файлов "+sentCount);
+                                        }
                                      ClassConstants.setStatus(true); 
                                 }
                                  else {

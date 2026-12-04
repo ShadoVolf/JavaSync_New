@@ -150,6 +150,15 @@ private void ChangeServer(){
      *
      * @return Возвращает текущую дату и время в формате dd.MM.yy hh:mm:ss
      */
+    /**
+     * @return Возвращает текущую дату и время в сортируемом формате yyyy-MM-dd HH:mm:ss
+     */
+    public static String getDateTimeSortableString(){
+         Date date = new Date();
+    SimpleDateFormat formatForDateNow = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+    String result=formatForDateNow.format(date);
+    return result;
+    }   
     public static String getDateMonthString(){
          Date date = new Date();
     SimpleDateFormat formatForDateNow = new SimpleDateFormat("MM.yy");
@@ -291,10 +300,36 @@ private void ChangeServer(){
         }
       else 
       {
-        
+        //Сервер недоступен. Сначала пытаемся восстановить регистрацию из локального
+        //JSON файла настроек, повторную регистрацию выполняем только если файла нет
+        String SavedID=LocalRegSettings.getValue(LocalRegSettings.KEY_ID);
+        HashMap SavedOptions=LocalRegSettings.getOptions();
+        if (SavedID!=null && SavedID.length()>0){
+            ID=SavedID;
+            if (SavedOptions!=null && SavedOptions.size()>0){
+                ClassConstants.set_Options(SavedOptions);
+            }
+            OptionsSync.setStatusID("Work");
+            System.err.println("[getID] Сервер недоступен. Регистрация восстановлена из локального файла "
+                    +LocalRegSettings.FILE_NAME+" ID "+ID+" Серийный номер "+Serial+" IP "+getIPLocal());
+            ClassConstants.set_ID(ID);
+            return ID;
+        }
+        //Локальных настроек нет - выполняем регистрацию на сервере
         temp.put("Serial", Serial);
          Object tt=Send.Data(temp,"RegProgramID", ServerIP, ServerPort);
-         ID=tt.toString();
+         if (tt!=null){
+           ID=tt.toString();
+         }
+         else {
+           //Регистрация не удалась (сеть недоступна). Сообщения в БД не отправляем,
+           //чтобы не вызвать рекурсию getID -> SendError -> getID
+           System.err.println("[getID] Ошибка регистрации на сервере "+ServerIP+":"+ServerPort
+                   +" IP "+getIPLocal()+" Серийный номер "+Serial+". Локальный файл настроек "
+                   +LocalRegSettings.FILE_NAME+" не найден");
+           ClassConstants.set_ID("");
+           return "";
+         }
            try {
                Thread.sleep(5000);
            } catch (InterruptedException ex) {
@@ -302,6 +337,7 @@ private void ChangeServer(){
            }
            utyl u = new utyl();
          HashMap Temp_options = u.LoadOptions(ID);
+         if (Temp_options!=null && Temp_options.size()>0){
          ArrayList data = new ArrayList();
          for (Object key: Temp_options.keySet()){
              HashMap temp_data = new HashMap();
@@ -311,6 +347,15 @@ private void ChangeServer(){
                 
          }
          CSV.write(data,"RegPaths.info");
+         //Дополнительное сохранение настроек локально в JSON файл
+         LocalRegSettings.save(ID, Serial, getIPLocal(), "JavaSync2", Temp_options);
+         System.out.println("Local settings saved to "+LocalRegSettings.FILE_NAME);
+         u.SendLOG("Выполнена регистрация программы ID "+ID+" Серийный номер установки "+Serial+" IP "+getIPLocal()+". Настройки сохранены локально в "+LocalRegSettings.FILE_NAME);
+         }
+         else {
+             //Опции загрузить не удалось - сохраняем ID локально без опций
+             LocalRegSettings.save(ID, Serial, getIPLocal(), "JavaSync2", null);
+         }
          OptionsSync.setStatusID("New");   
       }
       if (ID==null){
@@ -489,6 +534,9 @@ private void ChangeServer(){
        res=tt.toString();  
      }
      f = res.equals("True");
+      if (!f){
+          System.err.println("[setStatus] Не удалось обновить статус online в program_status ID "+ID+" Ответ сервера: "+(tt==null?"нет соединения":res));
+      }
       return f;
   }
   public  void deleteFileFromServer(HashMap FileName,String Path){

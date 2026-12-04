@@ -36,6 +36,7 @@ private int time;
           ClassConstants.setStatus(false);
           utyl u = new utyl();
           OptionsPro=u.LoadOptions(ID);
+        boolean hadFiles=false;
         LocalFileSearch find = new LocalFileSearch();
         String path=OptionsPro.get("SetupFileDirectory").toString();
         String Mask = null;
@@ -60,6 +61,7 @@ private int time;
             f=testFiles(find.findSubFolders(path, Masktemp, ID));
             if (f!=null){
             if (f.size()>0 & fileType!=null){
+               hadFiles=true;
                FilesRead fa = new FilesRead(path);
                WriteFiles(Add_FileType(fa.Add_FileData(f),fileType));
                fa=null;
@@ -76,6 +78,7 @@ private int time;
             f=testFiles(find.findSubFolders(path, Mask, ID));
             if (f!=null){
              if (f.size()>0 & fileType!=null){
+                hadFiles=true;
                 WriteFiles(Add_FileType(fa1.Add_FileData(f),fileType));
                 fa1=null;
                 System.gc();
@@ -119,6 +122,9 @@ private int time;
             }
             
         }   
+          if (hadFiles){
+              u.SendLOG("Цикл синхронизации файлов установки завершен ID "+ID);
+          }
           ClassConstants.setStatus(true);
         }
         else {

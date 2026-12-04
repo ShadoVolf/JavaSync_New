@@ -35,6 +35,8 @@ public class SyncFiles extends Sync{
            utyl u= new utyl();
           LocalFileSearch search = new LocalFileSearch();
           u.setStatus(ID);
+          int sentCount=0;
+          int errorCount=0;
           if (utyl.isXP()){
               System.out.print("\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b");
              System.out.println("Synchronization started.....         Search"); 
@@ -169,6 +171,7 @@ public class SyncFiles extends Sync{
                    f.close();
                    System.out.print("  Send to Server ...");
                     if (dbWrite(testFile)){
+                         sentCount++;
                          if (utyl.isXP()){
                              System.out.print("Complete "); 
                          }
@@ -220,6 +223,7 @@ public class SyncFiles extends Sync{
                     }
                     else {
                      u.SendError("Ошибка записи на сервер "+testFile.get("FileName").toString());    
+                     errorCount++;
                      if (utyl.isXP())
                      {
                      System.err.print("  Error send to Server ");    
@@ -270,6 +274,9 @@ public class SyncFiles extends Sync{
           System.out.print("\u001B[32mSynchronization started.....\u001B[33m WAIT  ");   
            }
           
+         if (sentCount>0 || errorCount>0){
+             u.SendLOG("Цикл синхронизации файлов завершен ID "+ID+" отправлено файлов "+sentCount+" ошибок "+errorCount);
+         }
      } catch (Exception ex) {
        u.SendError("Ошибка сканирования локальных файлов ID" +ID);
        ClassConstants.setStatus(true); 

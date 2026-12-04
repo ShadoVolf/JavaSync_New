@@ -94,6 +94,13 @@ public class JavaSync2 {
             if (u.UpdateOptions(ID, op)){
                u.SendError("Опции программы обновлены из локального файла "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal()); 
                System.out.println("Options succefuly updated please restart program...");
+               //Сохраняем обновленные опции дополнительно в локальный JSON файл
+               HashMap jsonOptions = new HashMap();
+               for (Object row : op){
+                   HashMap rowH = (HashMap)row;
+                   jsonOptions.put(rowH.get("Parametr").toString(), rowH.get("Value"));
+               }
+               LocalRegSettings.save(ID, OptionsSync.getConfig().get("Serial#").toString(), utyl.getIPLocal(), "JavaSync2", jsonOptions);
                Op_file.delete();
                System.exit(0);
                
@@ -102,6 +109,7 @@ public class JavaSync2 {
         }
         Serial=OptionsSync.getConfig().get("Serial#").toString();
         u.SendError("Проверка обновления "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
+         u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
          if(utyl.isXP()){
             System.out.println("Update...");
         }
@@ -111,7 +119,7 @@ public class JavaSync2 {
 
             
        // Проверка обновления
-        
+        try {
         Update up_1 = new Update(ID, "HTTP",ServerIP,ServerPort); 
         ArrayList update_list =up_1.getFilesList(utyl.getIPLocal());//Получаем список файлов для обновления
         update_list = up_1.getFilesINF(update_list);
@@ -132,6 +140,11 @@ public class JavaSync2 {
                 rf.delete();
             }
         }
+        }
+        catch (Exception ex) {
+           //Сервер недоступен - проверка обновления пропущена, работаем с локальными настройками
+           System.err.println("Update check skipped: "+ex.getClass().getSimpleName()+": "+ex.getMessage());
+        }
         
          
 
@@ -146,6 +159,8 @@ public class JavaSync2 {
         
         OptionsPro=u.LoadOptions(ID);
         if (OptionsPro!=null){
+         //Обновляем локальный JSON файл настроек регистрации
+         LocalRegSettings.save(ID, Serial, utyl.getIPLocal(), "JavaSync2", OptionsPro);
          u.SendError("Опции программы загружены ID "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+u.getIPLocal());
          utyl.printTableOptions(OptionsPro);//Печатаем таблицу настроек**************************************************************************
    
