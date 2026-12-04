@@ -71,8 +71,11 @@ public class JavaSync2 {
       Connection.TestServers(Config);
       Connection.printServersTable();
         ClassConstants.setStatus(true);
-      //*****************************************************************************************  
-        HashMap server=OptionsSync.getServer();
+      //***************************************************************************************** 
+      //**Работа************************************
+        //HashMap server=OptionsSync.getServer();
+       //тестовый сервер
+       HashMap server=OptionsSync.getLocalServer();
         
        ServerIP=server.get("IP").toString();
        ServerPort=Integer.valueOf(server.get("Port").toString());
