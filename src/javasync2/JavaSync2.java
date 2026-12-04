@@ -118,7 +118,22 @@ public class JavaSync2 {
         }
 
             
-       // Проверка обновления
+       //Определяем необходимость автообновления по параметру AutoUpdate из БД
+        boolean AutoUpdateEnabled = true;
+        HashMap PreOptions = u.LoadOptions(ID);
+        if (PreOptions == null){
+            //Сервер недоступен - используем локальные настройки из JSON
+            PreOptions = ClassConstants.get_Options();
+        }
+        if (PreOptions != null && PreOptions.containsKey("AutoUpdate")){
+            if (PreOptions.get("AutoUpdate").toString().trim().equals("0")){
+                AutoUpdateEnabled = false;
+                u.SendLOG("Автообновление программы отключено параметром AutoUpdate=0 ID "+ID+" Серийный номер установки "+Serial+" IP "+utyl.getIPLocal());
+                System.out.println("Auto update disabled by option AutoUpdate=0");
+            }
+        }
+       // Проверка обновления (выполняется только если AutoUpdate не равен 0)
+        if (AutoUpdateEnabled){
         try {
         Update up_1 = new Update(ID, "HTTP",ServerIP,ServerPort); 
         ArrayList update_list =up_1.getFilesList(utyl.getIPLocal());//Получаем список файлов для обновления
@@ -144,6 +159,14 @@ public class JavaSync2 {
         catch (Exception ex) {
            //Сервер недоступен - проверка обновления пропущена, работаем с локальными настройками
            System.err.println("Update check skipped: "+ex.getClass().getSimpleName()+": "+ex.getMessage());
+        }
+        }
+        else {
+            //Автообновление отключено - удаляем старый файл обновления если есть
+            File rf_old=  new File("Update.info");
+            if (rf_old.exists()){
+                rf_old.delete();
+            }
         }
         
          
