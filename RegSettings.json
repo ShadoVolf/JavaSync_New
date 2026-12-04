@@ -1,0 +1,22 @@
+{
+  "ID": "228",
+  "Serial": "76648",
+  "IP": "172.16.23.15",
+  "Type": "JavaSync2",
+  "Date": "2026-12-04 13:46:56",
+  "Options": {
+    "SetupFiltr": ".+\\.qcc",
+    "Filtr": ".+\\.mdb",
+    "CalibratonDirectory": "E:\\W2200_76648",
+    "SetupFilesSyncronization": "1",
+    "SetupFileDirectory": "E:\\W2200_76648",
+    "RunFile": "E:\\W2200_76648",
+    "Time": "20",
+    "ServerFileDirectory": "W2200_76648",
+    "RunFileDirectory": "E:\\W2200_76648",
+    "ArchiveLocalDirectory": "E:\\Archive",
+    "AutoUpdate": "0",
+    "CallibrationFiltr": ".+\\.dat",
+    "RunsFilesSyncronization": "0"
+  }
+}
