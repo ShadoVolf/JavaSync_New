@@ -16,6 +16,9 @@ import java.util.Vector;
 
 public class SyncFiles extends Sync{
 
+    /** Признак первого запуска цикла - для вывода тайминга начала поиска */
+    private static boolean FirstRun=true;
+
     public SyncFiles(String ID, String Server, int ServerPort) {
         super(ID, Server, ServerPort);
     }
@@ -46,6 +49,10 @@ public class SyncFiles extends Sync{
              System.out.print("\u001B[32mSynchronization started.....\u001B[33mSearch"); 
           }
           
+         if (FirstRun){
+             FirstRun=false;
+             JavaSync2.TimingLog("Начало поиска локальных файлов");
+         }
      try {
          Vector files=search.findall(path,OptionsPro.get("Filtr").toString(),ID);
          boolean testrun = false;

@@ -30,6 +30,17 @@ import updateutils.Update;
  */
 public class JavaSync2 {
 
+    /** Время старта программы для расчета таймингов операций загрузки */
+    public static long ProgramStartMs = System.currentTimeMillis();
+
+    /**
+     * Выводит в консоль этап загрузки с накопительным временем от старта программы
+     * @param Stage название этапа
+     */
+    public static void TimingLog(String Stage){
+        System.out.println("[TIMING] +" + (System.currentTimeMillis() - ProgramStartMs) + " ms - " + Stage);
+    }
+
     /**
      * @param args the command line arguments
      */
@@ -67,10 +78,12 @@ public class JavaSync2 {
       } catch (IOException ex) {
           Logger.getLogger(JavaSync2.class.getName()).log(Level.SEVERE, null, ex);
       }
+      TimingLog("Конфигурация загружена");
    if (!Config.get("Serial#").toString().contains("###")){   // Проверяем установлен ли серийный номер в конфигурационом файле
       Connection.TestServers(Config);
       Connection.printServersTable();
         ClassConstants.setStatus(true);
+        TimingLog("Список серверов получен и проверен");
       //***************************************************************************************** 
       //**Работа************************************
         //HashMap server=OptionsSync.getServer();
@@ -88,6 +101,7 @@ public class JavaSync2 {
         
        utyl u = new utyl();
         ID=u.getID();
+        TimingLog("ID программы получен "+ID);
         //**Проверяем наличие файла с настройками
         File Op_file = new File("RegPaths.info");
         
@@ -110,6 +124,7 @@ public class JavaSync2 {
             }
             
         }
+        TimingLog("Проверка локального файла опций завершена");
         Serial=OptionsSync.getConfig().get("Serial#").toString();
         u.SendError("Проверка обновления "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
          u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
@@ -171,6 +186,7 @@ public class JavaSync2 {
                 rf_old.delete();
             }
         }
+        TimingLog("Проверка обновлений завершена (AutoUpdate="+(AutoUpdateEnabled?"1":"0")+")");
         
          
 
@@ -187,6 +203,7 @@ public class JavaSync2 {
         if (OptionsPro!=null){
          //Обновляем локальный JSON файл настроек регистрации
          LocalRegSettings.save(ID, Serial, utyl.getIPLocal(), "JavaSync2", OptionsPro);
+         TimingLog("Опции программы загружены");
          u.SendError("Опции программы загружены ID "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+u.getIPLocal());
          utyl.printTableOptions(OptionsPro);//Печатаем таблицу настроек**************************************************************************
    
@@ -216,7 +233,8 @@ public class JavaSync2 {
         System.out.print("\u001B[32mSynchronization started.....");
         Timer timer = new Timer();
         SyncFiles sync = new SyncFiles(ID,ServerIP,ServerPort);
-        timer.schedule(sync, 5000, Integer.valueOf(OptionsPro.get("Time").toString())*1000); 
+        timer.schedule(sync, 5000, Integer.valueOf(OptionsPro.get("Time").toString())*1000);
+        TimingLog("Таймеры синхронизации запущены, первый поиск файлов через 5000 ms"); 
         
        /* Timer a_timer = new Timer();
         AccidentTimer ac = new AccidentTimer();
