@@ -37,7 +37,18 @@ public class JavaSync2 {
      * Выводит в консоль этап загрузки с накопительным временем от старта программы
      * @param Stage название этапа
      */
+    /** Включение/отключение таймингов: параметр Timing_ON из БД (1/0) */
+    public static boolean TimingEnabled = true;
+
+    /**
+     * Выводит в консоль этап загрузки с накопительным временем от старта программы
+     * если тайминги включены параметром Timing_ON
+     * @param Stage название этапа
+     */
     public static void TimingLog(String Stage){
+        if (!TimingEnabled){
+            return;
+        }
         System.out.println("[TIMING] +" + (System.currentTimeMillis() - ProgramStartMs) + " ms - " + Stage);
     }
 
@@ -54,6 +65,12 @@ public class JavaSync2 {
   
     public static void main(String[] args) {
         
+    //Включение/отключение таймингов: начальное значение берем из локального JSON,
+    //после загрузки опций из БД значение уточняется (параметр Timing_ON 1/0)
+        HashMap BootOptions = LocalRegSettings.getOptions();
+        if (BootOptions != null && BootOptions.containsKey("Timing_ON")){
+            TimingEnabled = !BootOptions.get("Timing_ON").toString().trim().equals("0");
+        }
 
     //Загрузка файла конфигурации
         String  ConfigName=WriteConfig.GetFullPath("Sync", "");
@@ -126,32 +143,33 @@ public class JavaSync2 {
         }
         TimingLog("Проверка локального файла опций завершена");
         Serial=OptionsSync.getConfig().get("Serial#").toString();
-        u.SendError("Проверка обновления "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
-         u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
-         if(utyl.isXP()){
-            System.out.println("Update...");
-        }
-        else {
-          System.out.println("\u001B[32mUpdate...");  
-        }
-
-            
-       //Определяем необходимость автообновления по параметру AutoUpdate из БД
-        boolean AutoUpdateEnabled = true;
+       //Загружаем опции программы один раз: по ним определяются AutoUpdate и Timing_ON
         HashMap PreOptions = u.LoadOptions(ID);
         if (PreOptions == null){
             //Сервер недоступен - используем локальные настройки из JSON
             PreOptions = ClassConstants.get_Options();
         }
+        boolean AutoUpdateEnabled = true;
         if (PreOptions != null && PreOptions.containsKey("AutoUpdate")){
             if (PreOptions.get("AutoUpdate").toString().trim().equals("0")){
                 AutoUpdateEnabled = false;
-                u.SendLOG("Автообновление программы отключено параметром AutoUpdate=0 ID "+ID+" Серийный номер установки "+Serial+" IP "+utyl.getIPLocal());
-                System.out.println("Auto update disabled by option AutoUpdate=0");
             }
         }
-       // Проверка обновления (выполняется только если AutoUpdate не равен 0)
+       //Включение/отключение таймингов параметром Timing_ON из БД (1/0)
+        if (PreOptions != null && PreOptions.containsKey("Timing_ON")){
+            TimingEnabled = !PreOptions.get("Timing_ON").toString().trim().equals("0");
+        }
+        TimingLog("Опции программы загружены");
+        u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
         if (AutoUpdateEnabled){
+        u.SendError("Проверка обновления "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+utyl.getIPLocal());
+        if(utyl.isXP()){
+            System.out.println("Update...");
+        }
+        else {
+          System.out.println("\u001B[32mUpdate...");  
+        }
+        TimingLog("Запущена проверка обновлений");
         try {
         Update up_1 = new Update(ID, "HTTP",ServerIP,ServerPort); 
         ArrayList update_list =up_1.getFilesList(utyl.getIPLocal());//Получаем список файлов для обновления
@@ -178,15 +196,18 @@ public class JavaSync2 {
            //Сервер недоступен - проверка обновления пропущена, работаем с локальными настройками
            System.err.println("Update check skipped: "+ex.getClass().getSimpleName()+": "+ex.getMessage());
         }
+        TimingLog("Проверка обновлений завершена");
         }
         else {
             //Автообновление отключено - удаляем старый файл обновления если есть
+            u.SendLOG("Автообновление программы отключено параметром AutoUpdate=0 ID "+ID+" Серийный номер установки "+Serial+" IP "+utyl.getIPLocal());
+            System.out.println("Auto update disabled by option AutoUpdate=0");
             File rf_old=  new File("Update.info");
             if (rf_old.exists()){
                 rf_old.delete();
             }
+            TimingLog("Проверка обновлений пропущена (AutoUpdate=0)");
         }
-        TimingLog("Проверка обновлений завершена (AutoUpdate="+(AutoUpdateEnabled?"1":"0")+")");
         
          
 
@@ -203,7 +224,6 @@ public class JavaSync2 {
         if (OptionsPro!=null){
          //Обновляем локальный JSON файл настроек регистрации
          LocalRegSettings.save(ID, Serial, utyl.getIPLocal(), "JavaSync2", OptionsPro);
-         TimingLog("Опции программы загружены");
          u.SendError("Опции программы загружены ID "+ID+" Серийный номер установки  "+Serial+" Текущий IP адрес "+u.getIPLocal());
          utyl.printTableOptions(OptionsPro);//Печатаем таблицу настроек**************************************************************************
    
