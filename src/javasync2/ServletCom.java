@@ -5,17 +5,15 @@ package javasync2;
  * and open the template in the editor.
  */
 
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
-
-
 
 /**
  *
@@ -25,63 +23,92 @@ public class ServletCom {
     private final String servlet;
     private final String Host;
     private final Integer Port;
-    public ServletCom(String serv,String host,Integer port){
-        servlet=serv;
-        Host=host;
-        Port=port;
+
+    /** Connect timeout (ms). */
+    private static final int CONNECT_TIMEOUT_MS = 15000;
+    /** Read timeout (ms) — large files / slow DB. */
+    private static final int READ_TIMEOUT_MS = 180000;
+
+    public ServletCom(String serv, String host, Integer port) {
+        servlet = serv;
+        Host = host;
+        Port = port;
     }
+
     private URLConnection getServletConnection()
-		throws MalformedURLException, IOException {
+            throws MalformedURLException, IOException {
 
-		String servletpath="/Main/"+servlet;
-                URL urlServlet = new URL("http",Host,Port,servletpath);
-		URLConnection con = urlServlet.openConnection();
+        String servletpath = "/Main/" + servlet;
+        URL urlServlet = new URL("http", Host, Port, servletpath);
+        URLConnection con = urlServlet.openConnection();
 
-		
-		con.setDoInput(true);
-		con.setDoOutput(true);
-		con.setUseCaches(false);
-		con.setRequestProperty(
-			"Content-Type",
-			"application/x-java-serialized-object");
+        con.setDoInput(true);
+        con.setDoOutput(true);
+        con.setUseCaches(false);
+        con.setRequestProperty(
+                "Content-Type",
+                "application/x-java-serialized-object");
+        con.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        con.setReadTimeout(READ_TIMEOUT_MS);
 
-		
-		return con;
-	}    
-         
-    public  String  onSendDataStringString(String d) {
-               String result;
-                Object temp=SendData(d);
-                if (temp!=null){
-                  result=temp.toString();
-                }
-                else {
-                    result="";
-                }
-          return result;
-	} 
-  
-    public  Object  SendData(Object temp) {
-                       Object result =null;
-		try {
-			
-			URLConnection con = getServletConnection();
-			OutputStream outstream = con.getOutputStream();
-                         ObjectOutputStream oos = new ObjectOutputStream(outstream);
-                         oos.writeObject(temp);
-                         InputStream instr = con.getInputStream(); 
-                         ObjectInputStream inputFromServlet = new ObjectInputStream(instr);
-                         result = inputFromServlet.readObject();
-		} catch (IOException ex) {
-			
-                       
-			
-		} catch (ClassNotFoundException ex) {
-              
-	}
-     return result; 
+        return con;
     }
-    
-   
-    
+
+    public String onSendDataStringString(String d) {
+        String result;
+        Object temp = SendData(d);
+        if (temp != null) {
+            result = temp.toString();
+        } else {
+            result = "";
+        }
+        return result;
+    }
+
+    /**
+     * Sends a serialized object to the servlet and reads the response object.
+     * Always flushes/closes streams. Logs exceptions to stderr (and optionally via utyl if available).
+     *
+     * @return response object, or null on network/serialization error
+     */
+    public Object SendData(Object temp) {
+        Object result = null;
+        ObjectOutputStream oos = null;
+        ObjectInputStream ois = null;
+        try {
+            URLConnection con = getServletConnection();
+            OutputStream outstream = con.getOutputStream();
+            oos = new ObjectOutputStream(outstream);
+            oos.writeObject(temp);
+            oos.flush();
+            // Important: finish the request body before reading the response
+            oos.close();
+            oos = null;
+
+            InputStream instr = con.getInputStream();
+            ois = new ObjectInputStream(instr);
+            result = ois.readObject();
+        } catch (IOException ex) {
+            System.err.println("[ServletCom] IO error calling " + servlet
+                    + " @ " + Host + ":" + Port + " — " + ex.getClass().getSimpleName()
+                    + ": " + ex.getMessage());
+            ex.printStackTrace(System.err);
+        } catch (ClassNotFoundException ex) {
+            System.err.println("[ServletCom] ClassNotFound reading response from " + servlet
+                    + " — " + ex.getMessage());
+            ex.printStackTrace(System.err);
+        } catch (Exception ex) {
+            System.err.println("[ServletCom] Unexpected error calling " + servlet
+                    + " — " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+            ex.printStackTrace(System.err);
+        } finally {
+            if (oos != null) {
+                try { oos.close(); } catch (IOException ignore) { }
+            }
+            if (ois != null) {
+                try { ois.close(); } catch (IOException ignore) { }
+            }
+        }
+        return result;
+    }
 }

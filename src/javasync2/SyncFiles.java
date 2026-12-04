@@ -278,20 +278,41 @@ public class SyncFiles extends Sync{
       } 
    }
 
+   /**
+    * Sends file payload to WriteFile servlet.
+    * Accepts both legacy String "True"/"False" and HashMap with key "Status"
+    * (server fixed to send HashMap; old servers may still send String).
+    */
    private boolean dbWrite(HashMap data){
-       ServletCom t=  new ServletCom("WriteFile",server,port);
-      Object temp=t.SendData(data);
-      String result="";
-      if (temp!=null){
-      FileInf =(HashMap)temp;    
-      result=FileInf.get("Status").toString();
-      }
-       boolean f=false;
-       if (result.equals("True")){
-           f=true;
-           
+       ServletCom t = new ServletCom("WriteFile", server, port);
+       Object temp = t.SendData(data);
+       String result = "";
+       if (temp == null) {
+           System.err.println("[SyncFiles.dbWrite] null response from WriteFile (network/timeout/server error)");
+           return false;
        }
-      return f;
+       try {
+           if (temp instanceof HashMap) {
+               FileInf = (HashMap) temp;
+               Object st = FileInf.get("Status");
+               if (st != null) {
+                   result = st.toString();
+               }
+           } else if (temp instanceof String) {
+               // compatibility with server that still returns plain String
+               result = (String) temp;
+           } else if (temp instanceof Boolean) {
+               return Boolean.TRUE.equals(temp);
+           } else {
+               System.err.println("[SyncFiles.dbWrite] unexpected response type: " + temp.getClass().getName());
+               result = String.valueOf(temp);
+           }
+       } catch (Exception ex) {
+           System.err.println("[SyncFiles.dbWrite] parse error: " + ex.getMessage());
+           ex.printStackTrace(System.err);
+           return false;
+       }
+       return "True".equalsIgnoreCase(result) || "true".equals(result);
    }
   
     
