@@ -652,25 +652,35 @@ private void ChangeServer(){
          String mask=fm.getPointIndex(fileName);
          File f = new File(path);
          String files[] = f.list(new FileMask(mask));
+        if (files!=null){
         for (String file : files) {
             File g = new File(path+"\\" + file);
-            while (!g.delete()){
+            //Ограниченное число попыток: раньше бесконечный цикл на занятом
+            //файле останавливал поток синхронизации навсегда (sleep 5000
+            //без счётчика попыток)
+            int attempts=0;
+            while (!g.delete() && attempts<3){
                 try {
-                    Thread.sleep(5000);
+                    Thread.sleep(2000);
                 } catch (InterruptedException ex) {
-                   
+                    Thread.currentThread().interrupt();
+                    break;
                 }
+                attempts++;
             }
-                    
             g.delete();
+            if (g.exists()){
+                System.err.println("[utyl.deleteFileMask] файл занят, не удалён (повтор в следующем цикле): "+path+"\\"+file);
+            }
+        }
         }
         File f2= new File(path+"\\" + fileName);
         if (!f2.exists()){
         f1=true;
         }
         return f1;
-          
-    } 
+
+    }
  
    private  String createPath(HashMap data,String Path){
         String result = "";

@@ -239,8 +239,11 @@ public class SyncFiles extends Sync{
                      {
                       System.err.print("  \u001B[31mError send to Server ");   
                      }
-                     
-                     u.deleteFileMask(testFile.get("FileName").toString(), path);
+
+                     //Локальный файл НЕ удаляется: при ложном сбое (сервер уже
+                     //записал файл, но ответ опоздал - read timeout 180 c) файл
+                     //будет удалён штатно в следующем цикле как "старый" по
+                     //совпадению MD5; при истинном сбое - переотправлен
                      System.out.println();
                     }
                    }
