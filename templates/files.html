@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Файлы{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Файлы <span class="muted">({{ total }})</span></h1>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="/files/export.csv?dir={{ dir_key }}&name={{ f_name }}">Экспорт CSV</a>
+  </div>
+</div>
+
+{% if not dir_options %}
+<div class="panel"><span class="empty">Каталоги клиента не настроены — нет файла RegSettings.json или опций каталогов.</span></div>
+{% else %}
+<form method="get" action="/files" class="filters">
+  <select name="dir">
+    {% for key, label in dir_options %}
+    <option value="{{ key }}" {{ 'selected' if key == dir_key else '' }}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <input type="text" name="name" placeholder="Часть имени файла" value="{{ f_name }}">
+  <input type="number" name="per_page" value="{{ per_page }}" min="10" max="200" title="Строк на странице">
+  <button type="submit" class="btn btn-primary">Показать</button>
+  <a href="/files" class="btn btn-ghost">Сброс</a>
+</form>
+
+{% if not dir_exists %}
+<div class="alert alert-error">Каталог не найден: <span class="mono">{{ dir_path }}</span></div>
+{% else %}
+<div class="panel">
+  <div class="panel-head">{{ dir_path }}</div>
+  <table class="table table-compact">
+    <thead><tr><th>Имя файла</th><th>Размер</th><th>Изменён</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.name }}</td>
+        <td class="nowrap">{{ "%.1f"|format(r.size / 1024) }} КБ</td>
+        <td class="nowrap">{{ r.mtime }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="3" class="empty">Нет файлов по выбранному фильтру</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<nav class="pager">
+  {% if page > 1 %}
+  <a class="btn btn-ghost btn-small" href="/files?dir={{ dir_key }}&name={{ f_name }}&per_page={{ per_page }}&page={{ page - 1 }}">← Назад</a>
+  {% endif %}
+  <span class="pager-info">Страница {{ page }} из {{ pages }}</span>
+  {% if page < pages %}
+  <a class="btn btn-ghost btn-small" href="/files?dir={{ dir_key }}&name={{ f_name }}&per_page={{ per_page }}&page={{ page + 1 }}">Вперёд →</a>
+  {% endif %}
+</nav>
+{% endif %}
+{% endif %}
+{% endblock %}

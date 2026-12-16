@@ -11,3 +11,10 @@ build/classes/javasync2/JavaSync2.class
 *.java
 /build
 /build
+
+# Веб-интерфейс (runtime-файлы)
+__pycache__/
+settings.cfg
+webapp.db
+javasync_console.log
+javasync_console.log.1

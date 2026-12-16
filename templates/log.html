@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Журнал{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Журнал событий <span class="muted">({{ total }})</span></h1>
+</div>
+
+<form method="get" action="/log" class="filters">
+  <select name="level">
+    <option value="">Все уровни</option>
+    {% for lv in levels %}
+    <option value="{{ lv }}" {{ 'selected' if lv == f_level else '' }}>{{ lv }}</option>
+    {% endfor %}
+  </select>
+  <select name="source">
+    <option value="">Все источники</option>
+    {% for src in sources %}
+    <option value="{{ src }}" {{ 'selected' if src == f_source else '' }}>{{ src }}</option>
+    {% endfor %}
+  </select>
+  <input type="text" name="q" placeholder="Текст события" value="{{ f_q }}">
+  <button type="submit" class="btn btn-primary">Показать</button>
+  <a href="/log" class="btn btn-ghost">Сброс</a>
+</form>
+
+<div class="panel">
+  <table class="table table-compact">
+    <thead><tr><th>#</th><th>Дата</th><th>Уровень</th><th>Источник</th><th>Событие</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.ID }}</td>
+        <td class="nowrap">{{ r.Date }}</td>
+        <td><span class="badge badge-{{ r.Level|lower }}">{{ r.Level }}</span></td>
+        <td>{{ r.Source }}</td>
+        <td>{{ r.Message }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">Журнал пуст</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<nav class="pager">
+  {% set qbase = "/log?level=" ~ f_level ~ "&source=" ~ f_source ~ "&q=" ~ f_q %}
+  {% if page > 1 %}
+  <a class="btn btn-ghost btn-small" href="{{ qbase }}&page={{ page - 1 }}">← Назад</a>
+  {% endif %}
+  <span class="pager-info">Страница {{ page }} из {{ pages }}</span>
+  {% if page < pages %}
+  <a class="btn btn-ghost btn-small" href="{{ qbase }}&page={{ page + 1 }}">Вперёд →</a>
+  {% endif %}
+</nav>
+{% endblock %}

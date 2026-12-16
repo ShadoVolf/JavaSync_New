@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Конфигурация{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Конфигурация</h1>
+</div>
+
+<div class="two-col">
+  <div class="panel">
+    <div class="panel-head">Sync.config {% if not sync_config_exists %}<span class="badge badge-warn">файл не найден</span>{% endif %}</div>
+    <table class="kv">
+      {% for key, value in sync_config.items() %}
+      <tr><td>{{ key }}</td><td class="mono">{{ value }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="empty">Файл конфигурации клиента пуст или отсутствует</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">Регистрация (RegSettings.json)</div>
+    <table class="kv">
+      <tr><td>ID программы</td><td>{{ meta.ID or "—" }}</td></tr>
+      <tr><td>Серийный номер</td><td>{{ meta.Serial or "—" }}</td></tr>
+      <tr><td>IP станции</td><td>{{ meta.IP or "—" }}</td></tr>
+      <tr><td>Тип программы</td><td>{{ meta.Type or "—" }}</td></tr>
+      <tr><td>Обновлено</td><td>{{ meta.Date or "—" }}</td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">Каталоги клиента</div>
+  <table class="table table-compact">
+    <thead><tr><th>Каталог</th><th>Путь</th><th>Существует</th><th>Файлов</th></tr></thead>
+    <tbody>
+      {% for d in dirs %}
+      <tr>
+        <td>{{ d.label }}</td>
+        <td class="mono">{{ d.path or "—" }}</td>
+        <td>{% if d.path %}{{ "да" if d.exists else "нет" }}{% else %}не задано{% endif %}</td>
+        <td>{{ d.count if d.exists else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="panel">
+  <div class="panel-head">Опции клиента (сервер приложений)</div>
+  <table class="kv">
+    {% for key, value in options.items() %}
+    <tr><td>{{ key }}</td><td class="mono">{{ value }}</td></tr>
+    {% else %}
+    <tr><td colspan="2" class="empty">Опции не загружены (нет RegSettings.json — клиент ещё не регистрировался на сервере)</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}
