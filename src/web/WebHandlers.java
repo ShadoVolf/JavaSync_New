@@ -333,10 +333,10 @@ public class WebHandlers {
     // ------------------------------------------------------------- /login
 
     static String loginPage(String error, String next) {
-        String modeNote = WebAuth.dbConfigured()
-                ? "Вход по таблице «пользователи» (роль «Администратор» или право "
-                    + WebServer.esc(WebAuth.featureName()) + ")"
-                : "Локальные пользователи: admin / operator";
+        String modeNote = WebAuth.viaServerEnabled()
+                && WebAuth.serverHost(javasync2.OptionsSync.getConfig()).length() > 0
+                ? "Вход по учётным записям сервера приложений (таблица «пользователи»)"
+                : "Локальные пользователи: " + WebAuth.localLoginsTitle();
         String body = "<div class=\"login-card\">"
                 + "<div class=\"login-logo\">" + WebServer.esc(WebServer.serialTitle()) + "</div>"
                 + "<div class=\"login-sub\">Вход в интерфейс синхронизации</div>"

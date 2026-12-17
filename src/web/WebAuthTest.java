@@ -1,35 +1,23 @@
 package web;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 /**
- * Юнит-тест внутренних механизмов WebAuth (без MySQL-сервера):
- * - проверка пароля (открытый текст / MD5 / SHA-1 / SHA-256 hex, пустой);
- * - подбор колонок таблицы пользователей;
+ * Юнит-тест WebAuth (без MySQL-сервера и JDBC):
+ * - нормализация логинов с пробелами («Прокофьев Д.В.», НБП, регистр);
+ * - локальный вход: встроенные admin/admin и operator/operator, пара из
+ *   Sync.config (WebLocalLogin/WebLocalPassword);
  * - лимит попыток входа (8 в минуту с одного IP);
- * - загрузка JDBC-драйвера из lib/MySQL (URLClassLoader).
- * Запуск: cd <каталог_с_lib/MySQL> && java -cp ... web.WebAuthTest
+ * - авторизация через mock-сервер WebAuthCheck (формат «ключ=значение&…»)
+ *   и откат к локальным при недоступности сервера.
+ * Запуск: java -cp build/classes web.WebAuthTest
  */
 public class WebAuthTest {
 
     static int failed = 0;
 
     public static void main(String[] args) throws Exception {
-        // --- пароли ---
-        check(WebAuth.verifyPassword("secret", "secret"), "plaintext ok");
-        check(!WebAuth.verifyPassword("secret", "wrong"), "plaintext wrong");
-        check(!WebAuth.verifyPassword("", "secret"), "empty stored denied");
-        check(!WebAuth.verifyPassword(null, "secret"), "null stored denied");
-        check(WebAuth.verifyPassword("5ebe2294ecd0e0f08eab7690d2a6ee69", "secret"), "md5 hex ok");
-        check(WebAuth.verifyPassword("e5e9fa1ba31ecd1ae84f75caaa474f3a663f05f4", "secret"), "sha1 hex ok");
-        check(WebAuth.verifyPassword("2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b", "secret"), "sha256 hex ok");
-        check(!WebAuth.verifyPassword("2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b", "wrong"), "sha256 hex wrong");
-        check(WebAuth.verifyPassword("5EBE2294ECD0E0F08EAB7690D2A6EE69", "secret"), "md5 hex uppercase ok");
-        check(!WebAuth.verifyPassword("abc", "secret"), "non-hex short denied");
-
         // --- нормализация логинов вида «Прокофьев Д.В.» ---
         check("Прокофьев Д.В.".equals(WebAuth.normalizeLogin("  Прокофьев  Д.В.  ")),
                 "normalizeLogin trims and collapses spaces");
@@ -43,48 +31,58 @@ public class WebAuthTest {
         check(WebAuth.loginKey("Прокофьев\u00A0Д.В.").equals(WebAuth.loginKey("Прокофьев Д.В.")),
                 "loginKey ignores NBSP");
 
-        // --- подбор колонок (как в RocketBot: синонимы без учёта регистра) ---
-        List cols = new ArrayList();
-        cols.add("id");
-        cols.add("login");
-        cols.add("password");
-        cols.add("Role");
-        check("login".equals(WebAuth.pickColumn(cols, WebAuth.LOGIN_CANDIDATES)), "login column picked");
-        check("password".equals(WebAuth.pickColumn(cols, WebAuth.PASSWORD_CANDIDATES)), "password column picked");
-        check("Role".equals(WebAuth.pickColumn(cols, WebAuth.ROLE_CANDIDATES)), "Role column picked (case)");
-        List cyr = new ArrayList();
-        cyr.add("логин");
-        cyr.add("пароль");
-        check("логин".equals(WebAuth.pickColumn(cyr, WebAuth.LOGIN_CANDIDATES)), "cyrillic login column");
-        check("пароль".equals(WebAuth.pickColumn(cyr, WebAuth.PASSWORD_CANDIDATES)), "cyrillic password column");
-        List none = new ArrayList();
-        none.add("id");
-        none.add("name");
-        check(WebAuth.pickColumn(none, WebAuth.PASSWORD_CANDIDATES) == null, "no password column -> null");
-
-        // --- лимит попыток: 8 в минуту с одного IP ---
-        for (int i = 1; i <= 8; i++) {
-            check(WebAuth.loginAllowed("10.0.0.1"), "attempt " + i + " allowed");
-        }
-        check(!WebAuth.loginAllowed("10.0.0.1"), "attempt 9 blocked");
-        check(WebAuth.loginAllowed("10.0.0.2"), "another ip not affected");
-
-        // --- вход в целом: локальный режим без БД ---
+        // --- локальный вход по умолчанию: admin/admin, operator/operator ---
+        javasync2.OptionsSync.setConfig(new java.util.LinkedHashMap());
         WebAuth.AuthResult okAdmin = WebAuth.login("admin", "admin", "10.1.1.1");
-        check(okAdmin.ok && okAdmin.admin && "local".equals(okAdmin.mode), "local admin login");
+        check(okAdmin.ok && okAdmin.admin && "local".equals(okAdmin.mode), "local admin/admin login");
+        check("admin".equals(WebAuth.localUsers()[0][0]) && "admin".equals(WebAuth.localUsers()[0][1]),
+                "default local pair is admin/admin");
         WebAuth.AuthResult okOp = WebAuth.login("operator", "operator", "10.1.1.2");
-        check(okOp.ok && !okOp.admin, "local operator login");
-        WebAuth.AuthResult bad = WebAuth.login("admin", "nope", "10.1.1.3");
+        check(okOp.ok && !okOp.admin, "local operator/operator login");
+        // логин с пробелами: края обрезаются, НБП заменяется — тот же admin
+        WebAuth.AuthResult spaced = WebAuth.login("  admin  ", "admin", "10.1.1.3");
+        check(spaced.ok && spaced.admin, "local login with surrounding spaces");
+        WebAuth.AuthResult nbsp = WebAuth.login("admin\u00A0", "admin", "10.1.1.4");
+        check(nbsp.ok && nbsp.admin, "local login with trailing NBSP");
+        // внутренний пробел логина сохраняется: «admin admin» — не admin
+        WebAuth.AuthResult inner = WebAuth.login("admin admin", "admin", "10.1.1.5");
+        check(!inner.ok, "inner space changes login");
+        WebAuth.AuthResult bad = WebAuth.login("admin", "nope", "10.1.1.6");
         check(!bad.ok && bad.error != null, "local bad password denied");
 
+        // --- локальный вход из ключей Sync.config (WebLocalLogin/WebLocalPassword) ---
+        java.util.LinkedHashMap cfgLocal = new java.util.LinkedHashMap();
+        cfgLocal.put(WebAuth.CFG_LOCAL_LOGIN, "chief");
+        cfgLocal.put(WebAuth.CFG_LOCAL_PASSWORD, "t0pSecret");
+        javasync2.OptionsSync.setConfig(cfgLocal);
+        WebAuth.AuthResult chief = WebAuth.login("chief", "t0pSecret", "10.2.1.1");
+        check(chief.ok && chief.admin, "configured local login chief works (admin)");
+        WebAuth.AuthResult adminGone = WebAuth.login("admin", "admin", "10.2.1.2");
+        check(!adminGone.ok, "default admin/admin denied when WebLocalLogin is chief");
+        check(adminGone.error.indexOf("chief, operator") > 0,
+                "deny message lists configured local logins (chief, operator)");
+        WebAuth.AuthResult opStill = WebAuth.login("operator", "operator", "10.2.1.3");
+        check(opStill.ok && !opStill.admin, "built-in operator still works");
+        check("chief, operator".equals(WebAuth.localLoginsTitle()), "localLoginsTitle lists both");
+
+        // --- пустые значения ключей -> встроенные admin/admin ---
+        java.util.LinkedHashMap cfgEmpty = new java.util.LinkedHashMap();
+        cfgEmpty.put(WebAuth.CFG_LOCAL_LOGIN, "");
+        cfgEmpty.put(WebAuth.CFG_LOCAL_PASSWORD, "");
+        javasync2.OptionsSync.setConfig(cfgEmpty);
+        check("admin".equals(WebAuth.localUsers()[0][0]), "empty WebLocalLogin -> default admin");
+        WebAuth.AuthResult defAgain = WebAuth.login("admin", "admin", "10.2.2.1");
+        check(defAgain.ok, "empty config values fall back to admin/admin");
+
         // --- разбор формы входа: кириллический логин (URL-encoded UTF-8) ---
+        javasync2.OptionsSync.setConfig(new java.util.LinkedHashMap());
         String enc = java.net.URLEncoder.encode("Прокофьев Д.В.", "UTF-8");
-        java.util.Map form = WebServer.parseForm("username=" + enc + "&password=admin&next=%2F");
+        Map form = WebServer.parseForm("username=" + enc + "&password=admin&next=%2F");
         check("Прокофьев Д.В.".equals(form.get("username")), "parseForm cyrillic login decoded");
         check("admin".equals(form.get("password")) && "/".equals(form.get("next")),
                 "parseForm other fields intact");
         // логин с неразрывным пробелом доходит как есть — нормализуется в WebAuth.login
-        java.util.Map form2 = WebServer.parseForm("username=%D0%9F%D1%80%D0%BE%D0%BA%D0%BE%D1%84%D1%8C%D0%B5%D0%B2%C2%A0%D0%94.%D0%92.");
+        Map form2 = WebServer.parseForm("username=%D0%9F%D1%80%D0%BE%D0%BA%D0%BE%D1%84%D1%8C%D0%B5%D0%B2%C2%A0%D0%94.%D0%92.");
         check("Прокофьев\u00A0Д.В.".equals(form2.get("username")), "parseForm NBSP preserved for normalization");
         check("Прокофьев Д.В.".equals(WebAuth.normalizeLogin((String) form2.get("username"))),
                 "parseForm+normalizeLogin give canonical login");
@@ -99,77 +97,57 @@ public class WebAuthTest {
         check(WebServer.maskFormPassword("password=secret").equals("password=***"),
                 "maskFormPassword hides password at end");
 
-        // --- хост БД: WebAuthHost, при отсутствии — MySql_Server_Main ---
-        java.util.LinkedHashMap cfgFb = new java.util.LinkedHashMap();
-        cfgFb.put("MySql_Server_Main", "172.16.20.30");
-        cfgFb.put("MySql_Server_Main_Port", "3306");
-        cfgFb.put(WebAuth.CFG_DATABASE, "main");
-        cfgFb.put(WebAuth.CFG_USER, "root");
-        javasync2.OptionsSync.setConfig(cfgFb);
-        check(WebAuth.dbConfigured(), "db configured via MySql_Server_Main fallback");
-        check("172.16.20.30".equals(WebAuth.authHost(cfgFb)), "authHost fallback");
-        check(WebAuth.authPort(cfgFb) == 3306, "authPort fallback");
-        check("MySql_Server_Main".equals(WebAuth.authHostSource(cfgFb)), "authHostSource fallback");
-        cfgFb.put(WebAuth.CFG_HOST, "10.0.0.5");
-        cfgFb.put(WebAuth.CFG_PORT, "3307");
-        check("10.0.0.5".equals(WebAuth.authHost(cfgFb)) && WebAuth.authPort(cfgFb) == 3307
-                && "WebAuthHost".equals(WebAuth.authHostSource(cfgFb)), "explicit WebAuthHost wins");
-        // тип хранимого пароля для лога
-        check("hex MD5".equals(WebAuth.storedType("5EBE2294ECD0E0F08EAB7690D2A6EE69")), "storedType md5");
-        check("пусто".equals(WebAuth.storedType("  ")), "storedType empty");
-        check(WebAuth.storedType("пароль123").indexOf("открытым текстом") == 0, "storedType plaintext");
-
-        // --- драйвер из lib/MySQL (запуск из каталога репозитория) ---
-        Object drv = WebAuth.mysqlDriver();
-        if (drv != null) {
-            System.out.println("[OK] mysql driver loaded via " + drv.getClass().getName());
-        } else {
-            System.out.println("[INFO] mysql driver not found (lib/MySQL нет в classpath/каталоге) — фолбэк на локальных");
+        // --- лимит попыток: 8 в минуту с одного IP ---
+        for (int i = 1; i <= 8; i++) {
+            check(WebAuth.loginAllowed("10.0.0.1"), "attempt " + i + " allowed");
         }
+        check(!WebAuth.loginAllowed("10.0.0.1"), "attempt 9 blocked");
+        check(WebAuth.loginAllowed("10.0.0.2"), "another ip not affected");
 
-        // --- подключение к недоступной БД: не должно падать, должен быть фолбэк ---
-        javasync2.OptionsSync.setConfig(new java.util.LinkedHashMap());
-        // БД не настроена -> локальный режим без сетевых вызовов
-        check(!WebAuth.dbConfigured(), "db not configured when no keys");
-        check("Локальные пользователи".equals(WebAuth.modeTitle()), "mode title local");
-
-        // --- missingAuthKeys: точный список незаданных ключей для честного сообщения ---
-        String mk = WebAuth.missingAuthKeys();
-        check(mk.indexOf("WebAuthDatabase") >= 0 && mk.indexOf("WebAuthUser") >= 0,
-                "missingAuthKeys lists WebAuthDatabase/WebAuthUser");
+        // --- missingAuthKeys: честное объяснение, почему серверная проверка не пойдёт ---
         javasync2.OptionsSync.setConfig(null);
         check(WebAuth.missingAuthKeys().indexOf("не загружен") > 0,
                 "missingAuthKeys reports empty config");
+        check(!WebAuth.viaServerEnabled(), "viaServer disabled without config (null)");
         java.util.LinkedHashMap cfgOff = new java.util.LinkedHashMap();
         cfgOff.put(WebAuth.CFG_ENABLED, "0");
         javasync2.OptionsSync.setConfig(cfgOff);
         check(WebAuth.missingAuthKeys().indexOf("выключена") > 0,
                 "missingAuthKeys reports WebAuthEnabled:0");
-        javasync2.OptionsSync.setConfig(cfgFb);
-        check(WebAuth.missingAuthKeys().length() == 0, "missingAuthKeys empty when configured");
-        // при незаданной БД отказ локального входа содержит честную причину
-        javasync2.OptionsSync.setConfig(new java.util.LinkedHashMap());
-        WebAuth.AuthResult denied = WebAuth.login("Прокофьев Д.В.", "secret", "127.0.0.1");
-        check(!denied.ok && denied.error.indexOf("нет ключей") > 0
-                && denied.error.indexOf("WebAuthDatabase") > 0
-                && denied.error.indexOf("admin/operator") > 0,
-                "local deny explains missing DB config");
-
-        // --- авторизация ЧЕРЕЗ СЕРВЕР приложений (WebAuthCheck) ---
-        // хост: явный WebAuthServerHost, затем активный сервер клиента, затем Application_Server_Main
-        java.util.LinkedHashMap cfgSrv = new java.util.LinkedHashMap();
-        javasync2.OptionsSync.setConfig(cfgSrv);
-        javasync2.OptionsSync.setServer(null);
-        javasync2.OptionsSync.setConfig(null);
-        check(!WebAuth.viaServerEnabled(), "viaServer disabled without config (null)");
-        cfgSrv = new java.util.LinkedHashMap();
-        javasync2.OptionsSync.setConfig(cfgSrv);
-        javasync2.OptionsSync.setServer(null);
+        check(!WebAuth.viaServerEnabled(), "viaServer disabled by WebAuthEnabled:0");
+        cfgOff.put(WebAuth.CFG_ENABLED, "1");
+        cfgOff.put(WebAuth.CFG_VIA_SERVER, "0");
+        check(WebAuth.missingAuthKeys().indexOf("WebAuthViaServer") >= 0,
+                "missingAuthKeys reports WebAuthViaServer:0");
+        cfgOff.remove(WebAuth.CFG_VIA_SERVER);
         check(WebAuth.viaServerEnabled(), "viaServer enabled by default (empty config)");
+        check(WebAuth.missingAuthKeys().indexOf("не задан сервер приложений") > 0,
+                "missingAuthKeys reports missing server host");
+
+        // --- ключи прямого подключения к MySQL игнорируются ---
+        java.util.LinkedHashMap cfgLegacy = new java.util.LinkedHashMap();
+        cfgLegacy.put("WebAuthHost", "172.16.20.30");
+        cfgLegacy.put("WebAuthPort", "3306");
+        cfgLegacy.put("WebAuthDatabase", "main");
+        cfgLegacy.put("WebAuthUser", "root");
+        javasync2.OptionsSync.setConfig(cfgLegacy);
+        String legacy = WebAuth.legacyMysqlKeysPresent(cfgLegacy);
+        check(legacy.indexOf("WebAuthHost") >= 0 && legacy.indexOf("WebAuthDatabase") >= 0,
+                "legacyMysqlKeysPresent lists old MySQL keys");
+        // они не включают «серверную» проверку и не ломают локальный вход
+        check("local".equals(WebAuth.currentMode()), "currentMode local when only legacy keys");
+        WebAuth.AuthResult legacyLocal = WebAuth.login("admin", "admin", "10.3.1.1");
+        check(legacyLocal.ok && "local".equals(legacyLocal.mode),
+                "legacy MySQL keys ignored, local login still works");
+        javasync2.OptionsSync.setConfig(new java.util.LinkedHashMap());
+
+        // --- хост/порт сервера: явные ключи, активный сервер, Application_Server_Main ---
+        java.util.LinkedHashMap cfgSrv = new java.util.LinkedHashMap();
+        cfgSrv.put("WebLogVerbose", "1");
+        javasync2.OptionsSync.setConfig(cfgSrv);
+        javasync2.OptionsSync.setServer(null);
         check(WebAuth.serverHost(cfgSrv).length() == 0,
                 "serverHost empty without any keys -> server step skipped");
-        cfgSrv.put("WebLogVerbose", "1");
-        check(WebAuth.viaServerEnabled(), "viaServer enabled by default");
         cfgSrv.put(WebAuth.FALLBACK_SERVER_HOST, "10.0.0.10");
         cfgSrv.put(WebAuth.FALLBACK_SERVER_PORT, "8081");
         check("10.0.0.10".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 8081,
@@ -187,6 +165,8 @@ public class WebAuthTest {
         check("192.168.1.1".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 9090,
                 "serverHost/Port from active app server");
         javasync2.OptionsSync.setServer(null);
+        cfgSrv.remove(WebAuth.FALLBACK_SERVER_HOST);
+        cfgSrv.remove(WebAuth.FALLBACK_SERVER_PORT);
 
         // mock-сервер: имитирует WebAuthCheck (тот же формат ответа «ключ=значение&…»)
         com.sun.net.httpserver.HttpServer mock = com.sun.net.httpserver.HttpServer.create(
@@ -203,11 +183,12 @@ public class WebAuthTest {
                 }
                 in.close();
                 String body = new String(buf.toByteArray(), "UTF-8");
-                Map<String, String> form = WebServer.parseForm(body);
-                gotBody[0] = "Прокофьев Д.В.".equals(form.get("user"))
-                        && form.get("password") != null && form.get("password").length() > 0;
+                Map<String, String> f = WebServer.parseForm(body);
+                gotBody[0] = "Прокофьев Д.В.".equals(f.get("user"))
+                        && f.get("password") != null && f.get("password").length() > 0
+                        && "76648".equals(f.get("serial"));
                 String resp;
-                if ("parolOK".equals(form.get("password"))) {
+                if ("parolOK".equals(f.get("password"))) {
                     resp = "result=ok&admin=0&role=%D0%9E%D0%BF%D0%B5%D1%80%D0%B0%D1%82%D0%BE%D1%80"
                             + "&user=%D0%9F%D1%80%D0%BE%D0%BA%D0%BE%D1%84%D1%8C%D0%B5%D0%B2+%D0%94.%D0%92."
                             + "&id=2&matched=exact&stored=hex+SHA-256";
@@ -228,29 +209,36 @@ public class WebAuthTest {
         cfgSrv.put(WebAuth.CFG_SERVER_HOST, "127.0.0.1");
         cfgSrv.put(WebAuth.CFG_SERVER_PORT, String.valueOf(mockPort));
         javasync2.OptionsSync.setConfig(cfgSrv);
+        WebServer.STATUS.serial = "76648";
+        check("server".equals(WebAuth.currentMode()), "currentMode server when host set");
+        check(WebAuth.modeTitle().indexOf("сервер приложений") > 0, "modeTitle shows server mode");
         WebAuth.AuthResult via = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.9");
         check(via.ok && "server".equals(via.mode) && "Оператор".equals(via.role) && !via.admin,
                 "login via mock server ok (mode=server)");
-        check(gotBody[0], "mock received decoded cyrillic user and password");
+        check(gotBody[0], "mock received decoded cyrillic user, password and serial");
         WebAuth.AuthResult viad = WebAuth.login("Прокофьев Д.В.", "wrongpass", "10.9.9.9");
         check(!viad.ok && "server".equals(viad.mode)
                 && viad.error.indexOf("Неверный логин или пароль") == 0,
                 "server deny passes reason to page");
-        // транспортная ошибка -> откат: сервер не настроен -> локальные с честной причиной
+        // сервер доступен, но отказал локальному логину — работает локальный вход
+        WebAuth.AuthResult viaLocal = WebAuth.login("admin", "admin", "10.9.9.6");
+        check(viaLocal.ok && "local".equals(viaLocal.mode) && viaLocal.admin,
+                "server deny for admin/admin falls back to local admin");
+        // транспортная ошибка -> откат к локальным с честной причиной
         cfgSrv.put(WebAuth.CFG_SERVER_HOST, "127.0.0.1");
         cfgSrv.put(WebAuth.CFG_SERVER_PORT, "1");
         javasync2.OptionsSync.setConfig(cfgSrv);
         WebAuth.AuthResult fall = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.8");
-        check(!fall.ok && fall.error.indexOf("нет ключей") > 0,
+        check(!fall.ok && fall.error.indexOf("сервер приложений недоступен") > 0,
                 "server transport error falls back to local with honest reason");
         // выключение ключом
         cfgSrv.put(WebAuth.CFG_VIA_SERVER, "0");
         javasync2.OptionsSync.setConfig(cfgSrv);
         check(!WebAuth.viaServerEnabled(), "viaServer disabled by WebAuthViaServer:0");
+        WebAuth.AuthResult viaOff = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.7");
+        check(!viaOff.ok && viaOff.error.indexOf("WebAuthViaServer:0") > 0,
+                "deny names WebAuthViaServer:0 as the reason");
         mock.stop(0);
-        cfgSrv.remove(WebAuth.CFG_VIA_SERVER);
-        cfgSrv.remove(WebAuth.CFG_SERVER_HOST);
-        cfgSrv.remove(WebAuth.CFG_SERVER_PORT);
 
         System.out.println(failed == 0 ? "WEBAUTH TESTS PASSED" : ("WEBAUTH TESTS FAILED: " + failed));
         System.exit(failed == 0 ? 0 : 1);

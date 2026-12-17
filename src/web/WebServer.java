@@ -87,22 +87,26 @@ public class WebServer {
             INSTANCE = server;
             started = true;
             System.out.println("[WebServer] started on port " + port + " (http://" + utyl.getIPLocal() + ":" + port + "/)");
-            WebServer.STATUS.log("SERVER", "Вход в web-интерфейс: " + WebAuth.modeTitle()
-                    + (WebAuth.dbConfigured() ? " (" + authSummary() + ")" : ""));
-            // Режим авторизации и драйвер MySQL — сразу видно в консоли,
+            WebServer.STATUS.log("SERVER", "Вход в web-интерфейс: " + WebAuth.modeTitle());
+            // Режим авторизации — сразу видно в консоли,
             // чтобы «неправильный логин» диагностировался без догадок
             boolean viaServer = WebAuth.viaServerEnabled()
                     && WebAuth.serverHost(javasync2.OptionsSync.getConfig()).length() > 0;
             WebLog.detail("AUTH", "Режим авторизации: " + (viaServer
                     ? "через сервер приложений (" + WebAuth.serverHost(javasync2.OptionsSync.getConfig())
                         + ":" + WebAuth.serverPort(javasync2.OptionsSync.getConfig())
-                        + "), прямое соединение с MySQL не требуется"
-                    : (WebAuth.dbConfigured()
-                        ? "MySQL, " + authSummary() + ", драйвер: "
-                            + (WebAuth.mysqlDriver() != null ? "найден" : "НЕ НАЙДЕН (lib/MySQL)")
-                        : "локальные пользователи admin/operator (MySQL не настроена: "
-                            + WebAuth.missingAuthKeys() + ")"))
+                        + WebAuth.serverPath(javasync2.OptionsSync.getConfig())
+                        + "), прямое соединение с MySQL не используется"
+                    : "локальный вход " + WebAuth.localLoginsTitle()
+                        + " (" + WebAuth.missingAuthKeys() + ")")
                     + ", подробный лог: " + (WebLog.isVerbose() ? "включён" : "выключён"));
+            // ключи прежнего прямого подключения к MySQL в Sync.config больше
+            // не читаются — сообщаем об этом один раз при старте
+            String legacy = WebAuth.legacyMysqlKeysPresent(conf);
+            if (legacy.length() > 0) {
+                WebLog.detail("AUTH", "Прямое соединение с MySQL больше не используется —"
+                        + " ключи " + legacy + " в Sync.config игнорируются");
+            }
         } catch (IOException ex) {
             System.err.println("[WebServer] start failed on port " + port + ": " + ex);
         }
@@ -136,20 +140,6 @@ public class WebServer {
     public static String serialTitle() {
         String s = serialNumber();
         return s.length() > 0 ? "Установка № " + s : "Серийный номер установки не задан";
-    }
-
-    /** Краткое описание настроенной БД авторизации (для журнала и консоли). */
-    static String authSummary() {
-        LinkedHashMap conf = OptionsSync.getConfig();
-        if (conf == null) {
-            return "";
-        }
-        String host = WebAuth.authHost(conf);
-        String src = WebAuth.authHostSource(conf);
-        String db = conf.get(WebAuth.CFG_DATABASE) == null ? "" : String.valueOf(conf.get(WebAuth.CFG_DATABASE));
-        String table = conf.get(WebAuth.CFG_USERS_TABLE) == null
-                ? WebAuth.DEFAULT_USERS_TABLE : String.valueOf(conf.get(WebAuth.CFG_USERS_TABLE));
-        return host + "/" + db + " (хост из " + src + "), таблица «" + table + "»";
     }
 
     /** Ссылка на запущенный сервер (для остановки). */

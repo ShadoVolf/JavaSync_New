@@ -58,7 +58,7 @@ public class WebSmokeTest {
         String login = get(base + "/login", null);
         check(login.contains("login-card"), "login page renders");
         check(login.contains("login-mode"), "login page shows auth mode");
-        check(login.contains("admin / operator"), "login local users note");
+        check(login.contains("Локальные пользователи: admin, operator"), "login local users note");
         // заголовок входа — серийный номер установки вместо названия программы
         check(login.contains("<title>Установка № SER123 — вход</title>"), "login title shows serial");
         check(login.contains("<div class=\"login-logo\">Установка № SER123</div>"), "login header shows serial");
