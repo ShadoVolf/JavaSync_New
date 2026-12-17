@@ -24,7 +24,7 @@ public class WebHandlers {
 
     // ------------------------------------------------------------- разметка
 
-    static String nav(String page) {
+    static String nav(String page, String username) {
         return ""
                 + "<header class=\"topbar\">"
                 + "<div class=\"brand\">JavaSync2<span class=\"brand-sub\">синхронизация файлов</span></div>"
@@ -38,13 +38,22 @@ public class WebHandlers {
                 + "</nav>"
                 + "<div class=\"userbox\">"
                 + "<button class=\"theme-toggle\" onclick=\"toggleTheme()\" title=\"Переключить тему\">◐ тема</button>"
-                + "<span class=\"username\">%USERNAME%</span>"
+                + "<span class=\"username\">" + WebServer.esc(username) + "</span>"
                 + "<a href=\"/logout\" class=\"btn btn-ghost btn-small\">Выход</a>"
                 + "</div>"
                 + "</header>";
     }
 
+    static String nav(String page) {
+        //Без имени пользователя — для страницы входа (панель вырезается)
+        return nav(page, "");
+    }
+
     static String page(String title, String pageId, String body, String scripts) {
+        return page(title, pageId, "", body, scripts);
+    }
+
+    static String page(String title, String pageId, String username, String body, String scripts) {
         return "<!DOCTYPE html>\n"
                 + "<html lang=\"ru\">\n"
                 + "<head>\n"
@@ -55,7 +64,7 @@ public class WebHandlers {
                 + CSS.THEME_JS
                 + "</head>\n"
                 + "<body>\n"
-                + nav(pageId)
+                + nav(pageId, username)
                 + "<main>\n" + body + "\n</main>\n"
                 + (scripts == null ? "" : scripts)
                 + "\n</body>\n</html>";
@@ -80,12 +89,17 @@ public class WebHandlers {
 
         String syncRows = ""
                 + kv("Клиент", "Работает (uptime " + uptime((Long) m.get("uptime_sec")) + ")")
+                + kvHtml("Циклы синхронизации", javasync2.SyncController.isRunning()
+                        ? "<span class=\"badge badge-ok\">Работают</span>"
+                        + " (перезапусков из web: " + javasync2.SyncController.restarts() + ")"
+                        : "<span class=\"badge badge-error\">Остановлены</span>")
                 + kv("ID / серийный номер", WebServer.esc(String.valueOf(m.get("id"))) + " / " + WebServer.esc(String.valueOf(m.get("serial"))))
                 + kv("IP станции", WebServer.esc(String.valueOf(m.get("ip"))))
                 + kv("Сервер синхронизации (выбранный)", WebServer.esc(String.valueOf(m.get("server"))))
                 + kv("Последний цикл", WebServer.esc(String.valueOf(m.get("last_sync"))))
                 + kv("Файлов в архиве", dirs.get("archive") == null ? "—" : String.valueOf(dirs.get("archive")))
                 + kv("Активных сессий", String.valueOf(m.get("active_sessions")))
+                + kv("Режим входа", WebAuth.modeTitle())
                 + kv("Версия", WebServer.esc(String.valueOf(m.get("version"))));
 
         String resRows = ""
@@ -120,7 +134,7 @@ public class WebHandlers {
                 + "setTimeout(function(){window.location.reload(true);},10000);\n"
                 + "</script>";
 
-        return page("Обзор", "dashboard", body, script);
+        return page("Обзор", "dashboard", username, body, script);
     }
 
     static String card(String value, String label) {
@@ -130,6 +144,11 @@ public class WebHandlers {
 
     static String kv(String k, String v) {
         return "<tr><td>" + WebServer.esc(k) + "</td><td>" + WebServer.esc(v) + "</td></tr>";
+    }
+
+    /** Строка таблицы, где значение — уже готовый HTML (badge и т.п.): ключ экранируется, значение нет. */
+    static String kvHtml(String k, String v) {
+        return "<tr><td>" + WebServer.esc(k) + "</td><td>" + v + "</td></tr>";
     }
 
     static String uptime(long sec) {
@@ -211,13 +230,13 @@ public class WebHandlers {
                 + "<div class=\"panel\"><div class=\"panel-head\">Лог подключения к серверу</div>"
                 + logTable(serverLog, 50)
                 + "</div>";
-        return page("Сервер", "server", body, null);
+        return page("Сервер", "server", username, body, null);
     }
 
     // ------------------------------------------------------------- / настройки
 
     /** Страница «Настройки»: все опции программы с редактированием (админ). */
-    static String settingsPage(String username, boolean isAdmin, WebSettings.SaveResult result) {
+    static String settingsPage(String username, boolean isAdmin, WebSettings.SaveResult result, String restart) {
         Map opts = WebSettings.current();
 
         StringBuffer rows = new StringBuffer();
@@ -245,17 +264,44 @@ public class WebHandlers {
                     ? "<div class=\"alert alert-ok\">" + WebServer.esc(result.message) + "</div>"
                     : "<div class=\"alert alert-error\">" + WebServer.esc(result.message) + "</div>";
         }
+        if ("ok".equals(restart)) {
+            resultHtml += "<div class=\"alert alert-ok\">Синхронизация перезапущена с новыми настройками: "
+                    + WebServer.esc(javasync2.SyncController.lastResult()) + "</div>";
+        } else if ("fail".equals(restart)) {
+            resultHtml += "<div class=\"alert alert-error\">Перезапуск не удался: "
+                    + WebServer.esc(javasync2.SyncController.lastResult()) + "</div>";
+        }
 
         String formOpen = isAdmin ? "<form method=\"post\" action=\"/settings/save\" class=\"opts\">" : "";
         String formClose = isAdmin
                 ? "<div class=\"filters\"><button type=\"submit\" class=\"btn btn-primary\">Сохранить на сервер</button></div></form>"
                 : "<div class=\"muted\">Редактирование доступно Администратору. Оператор ПСИ видит значения.</div>";
 
-        String restart = isAdmin
+        //Панель перезапуска синхронизации: кнопка активна только для админа
+        String syncState = javasync2.SyncController.isRunning()
+                ? "<span class=\"badge badge-ok\">Работает</span>"
+                : "<span class=\"badge badge-error\">Остановлена</span>";
+        String restartInfo = ""
+                + "<table class=\"kv\">"
+                + kvHtml("Состояние циклов", syncState)
+                + kv("Перезапусков из web", String.valueOf(javasync2.SyncController.restarts()))
+                + kv("Последний запуск", javasync2.SyncController.lastStartMs() > 0
+                        ? WebServer.fmtDateTime(javasync2.SyncController.lastStartMs()) : "—")
+                + kv("Результат последнего запуска", javasync2.SyncController.lastResult().length() == 0
+                        ? "—" : javasync2.SyncController.lastResult())
+                + "</table>";
+        String restartPanel = isAdmin
                 ? "<div class=\"panel\"><div class=\"panel-head\">Перезапуск синхронизации с новыми настройками</div>"
-                + "<p class=\"muted\">Сохраните настройки, затем перезапустите клиент: программа перечитает опции с сервера (LoadOptions) и начнёт циклы с новыми значениями (интервал, каталоги, фильтры).</p>"
-                + "</div>"
-                : "";
+                + "<p class=\"muted\">Сохраните настройки, затем нажмите кнопку: программа перечитает опции с сервера "
+                + "(LoadOptions) и перезапустит циклы с новыми значениями (интервал Time, каталоги, фильтры) — "
+                + "без перезапуска самой программы.</p>"
+                + restartInfo
+                + "<form method=\"post\" action=\"/sync/restart\" class=\"filters\" style=\"margin-top:12px\">"
+                + "<button type=\"submit\" class=\"btn btn-primary\" onclick=\"return confirm('Перезапустить синхронизацию с новыми настройками?')\">"
+                + "Перезапустить синхронизацию</button>"
+                + "<a class=\"btn btn-ghost\" href=\"/log\">Открыть журнал</a>"
+                + "</form></div>"
+                : "<div class=\"panel\"><div class=\"panel-head\">Синхронизация</div>" + restartInfo + "</div>";
 
         String body = ""
                 + "<div class=\"page-head\"><h1>Настройки программы</h1><span class=\"muted\">хранятся в MySQL на сервере (Program_Options_Service)</span></div>\n"
@@ -266,16 +312,21 @@ public class WebHandlers {
                 + rows.toString()
                 + "</tbody></table></div>\n"
                 + formClose + "\n"
-                + restart;
-        return page("Настройки", "settings", body, null);
+                + restartPanel;
+        return page("Настройки", "settings", username, body, null);
     }
 
     // ------------------------------------------------------------- /login
 
     static String loginPage(String error, String next) {
+        String modeNote = WebAuth.dbConfigured()
+                ? "Вход по таблице «пользователи» (роль «Администратор» или право "
+                    + WebServer.esc(WebAuth.featureName()) + ")"
+                : "Локальные пользователи: admin / operator";
         String body = "<div class=\"login-card\">"
                 + "<div class=\"login-logo\">JavaSync2</div>"
                 + "<div class=\"login-sub\">Вход в интерфейс синхронизации</div>"
+                + "<div class=\"login-mode\">" + WebServer.esc(WebAuth.modeTitle()) + "</div>"
                 + (error == null || error.length() == 0 ? "" : "<div class=\"alert alert-error\">" + WebServer.esc(error) + "</div>")
                 + "<form method=\"post\" action=\"/login\">"
                 + "<input type=\"hidden\" name=\"next\" value=\"" + WebServer.esc(next == null ? "/" : next) + "\">"
@@ -285,7 +336,7 @@ public class WebHandlers {
                 + "<input type=\"password\" id=\"password\" name=\"password\" required>"
                 + "<button type=\"submit\" class=\"btn btn-primary btn-block\">Войти</button>"
                 + "</form>"
-                + "<div class=\"login-note\">Пользователи: admin / operator<br>(локальная таблица web-интерфейса)</div>"
+                + "<div class=\"login-note\">" + modeNote + "</div>"
                 + "</div>";
         String html = page("Вход", "", "<div class=\"login-wrap\">" + body + "</div>", null);
         // без верхней панели на странице входа
@@ -294,7 +345,7 @@ public class WebHandlers {
 
     // ------------------------------------------------------------- /files /config /log
 
-    static String filesPage(String filter, String dirKey, int offset) {
+    static String filesPage(String username, String filter, String dirKey, int offset) {
         LinkedHashMap conf = OptionsSync.getConfig();
         HashMap opts = LocalRegSettings.getOptions();
         if (opts == null) {
@@ -376,10 +427,10 @@ public class WebHandlers {
                 + "</form></div>\n"
                 + "<div class=\"panel\"><div class=\"panel-head\">Каталог: " + WebServer.esc(path == null ? "" : path) + "</div>"
                 + table.toString() + nav + "</div>";
-        return page("Файлы", "files", body, null);
+        return page("Файлы", "files", username, body, null);
     }
 
-    static String configPage() {
+    static String configPage(String username) {
         LinkedHashMap conf = OptionsSync.getConfig();
         HashMap opts = LocalRegSettings.getOptions();
         if (opts == null) {
@@ -440,15 +491,15 @@ public class WebHandlers {
             b.append(kv(keys[i][1] + " (" + keys[i][0] + ")", v));
         }
         b.append("</table></div>");
-        return page("Конфигурация", "config", b.toString(), null);
+        return page("Конфигурация", "config", username, b.toString(), null);
     }
 
-    static String logPage() {
+    static String logPage(String username) {
         String body = "<div class=\"page-head\"><h1>Журнал</h1></div>\n"
                 + "<div class=\"panel\"><div class=\"panel-head\">Последние события (последние вверху)</div>"
                 + logTable(WebServer.STATUS.logCopy(), 500)
                 + "</div>";
-        return page("Журнал", "log", body, null);
+        return page("Журнал", "log", username, body, null);
     }
 
     // ------------------------------------------------------------- JSON API
@@ -502,5 +553,12 @@ public class WebHandlers {
 
     static String jsonHealth() {
         return "{\"ok\":true,\"service\":\"JavaSync2 web\"}";
+    }
+
+    /** JSON текущей сессии (GET /api/auth/me, как в RocketBot). */
+    static String jsonAuthMe(String user, boolean admin, String mode, String role) {
+        return "{\"user\":\"" + WebServer.esc(user) + "\",\"admin\":" + admin
+                + ",\"mode\":\"" + WebServer.esc(mode) + "\",\"role\":\""
+                + WebServer.esc(role) + "\"}";
     }
 }

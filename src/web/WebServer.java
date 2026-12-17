@@ -26,8 +26,11 @@ import java.util.Map;
  *   /config      - конфигурация и опции
  *   /log         - журнал событий
  *   /api/status  - JSON статуса
+ *   /api/server  - JSON выбранного сервера и списка
  *   /api/health  - JSON health
- *   /login /logout - вход/выход
+ *   /api/auth/me - JSON текущей сессии (как в RocketBot)
+ *   /sync/restart - POST перезапуск синхронизации с новыми настройками (админ)
+ *   /login /logout - вход/выход (таблица «пользователи» либо локальные)
  *
  * @author dima
  */
@@ -75,11 +78,14 @@ public class WebServer {
             server.createContext("/api/status", new WebRoutes.ApiStatusHandler());
             server.createContext("/api/server", new WebRoutes.ApiServerHandler());
             server.createContext("/api/health", new WebRoutes.ApiHealthHandler());
+            server.createContext("/api/auth/me", new WebRoutes.ApiAuthMeHandler());
             server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
             server.start();
             INSTANCE = server;
             started = true;
             System.out.println("[WebServer] started on port " + port + " (http://" + utyl.getIPLocal() + ":" + port + "/)");
+            WebServer.STATUS.log("SERVER", "Вход в web-интерфейс: " + WebAuth.modeTitle()
+                    + (WebAuth.dbConfigured() ? " (" + authSummary() + ")" : ""));
         } catch (IOException ex) {
             System.err.println("[WebServer] start failed on port " + port + ": " + ex);
         }
@@ -91,6 +97,19 @@ public class WebServer {
             INSTANCE.stop(0);
         }
         started = false;
+    }
+
+    /** Краткое описание настроенной БД авторизации (для журнала). */
+    static String authSummary() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        if (conf == null) {
+            return "";
+        }
+        String host = conf.get(WebAuth.CFG_HOST) == null ? "" : String.valueOf(conf.get(WebAuth.CFG_HOST));
+        String db = conf.get(WebAuth.CFG_DATABASE) == null ? "" : String.valueOf(conf.get(WebAuth.CFG_DATABASE));
+        String table = conf.get(WebAuth.CFG_USERS_TABLE) == null
+                ? WebAuth.DEFAULT_USERS_TABLE : String.valueOf(conf.get(WebAuth.CFG_USERS_TABLE));
+        return host + "/" + db + ", таблица «" + table + "»";
     }
 
     /** Ссылка на запущенный сервер (для остановки). */

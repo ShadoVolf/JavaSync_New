@@ -241,35 +241,13 @@ public class JavaSync2 {
          //Обновляем локальный JSON файл настроек регистрации
          LocalRegSettings.save(ID, Serial, utyl.getIPLocal(), "JavaSync2", OptionsPro);
          utyl.printTableOptions(OptionsPro);//Печатаем таблицу настроек**************************************************************************
-   
-         if (!u.getMachineType(ID).equals("8")){
-             if(OptionsPro.get("RunsFilesSyncronization").toString().equals("1")){
-                     Timer Run_S = new Timer();
-                     Runs_Sync r = new Runs_Sync(ID,ServerIP,ServerPort);
-                     Run_S.schedule(r, 15000,Integer.valueOf(OptionsPro.get("Time").toString())*1000*10);
-             }
-             else {
-                     // System.out.println("Run files syncronization not run");   
-             }
-         }
-         else{
-             System.out.println("Run files syncronization not run");
-         }
-         if(OptionsPro.get("SetupFilesSyncronization").toString().equals("1")){
-         Timer Run_Sync_Setup= new Timer();
-         syncSetupFiles syncSetup= new syncSetupFiles(ID,ServerIP,ServerPort);
-         Run_Sync_Setup.schedule(syncSetup, 30000,Integer.valueOf(OptionsPro.get("Time").toString())*1000*5);
-         }
-         else {
-           //System.out.println("Setup files syncronization not run");  
-         }
         }
         System.out.println();
         System.out.print("\u001B[32mSynchronization started.....");
-        Timer timer = new Timer();
-        SyncFiles sync = new SyncFiles(ID,ServerIP,ServerPort);
-        timer.schedule(sync, 5000, Integer.valueOf(OptionsPro.get("Time").toString())*1000);
-        TimingLog("Таймеры синхронизации запущены, первый поиск файлов через 5000 ms"); 
+        //Циклы синхронизации запускаются через SyncController: им же управляет
+        //web-интерфейс (перезапуск с новыми настройками без перезапуска программы)
+        String syncResult = SyncController.start();
+        TimingLog("Таймеры синхронизации запущены: " + syncResult);
 
         //Web-интерфейс: состояние клиента для страниц /, /files, /config, /log
         web.WebServer.STATUS.id = ID;

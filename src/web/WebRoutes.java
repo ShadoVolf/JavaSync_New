@@ -37,6 +37,12 @@ public class WebRoutes {
         out(t, 200, "text/plain; charset=utf-8", s.getBytes("UTF-8"));
     }
 
+    static void css(com.sun.net.httpserver.HttpExchange t, String s) throws IOException {
+        // text/css обязателен: Chrome (standards mode) блокирует стили с
+        // text/plain (strict MIME checking) — страница осталась бы без стилей
+        out(t, 200, "text/css; charset=utf-8", s.getBytes("UTF-8"));
+    }
+
     static void redirect(com.sun.net.httpserver.HttpExchange t, String location) throws IOException {
         t.getResponseHeaders().set("Location", location);
         t.sendResponseHeaders(302, -1);
@@ -54,6 +60,12 @@ public class WebRoutes {
 
         public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
             String path = t.getRequestURI().getPath();
+            //Статика (style.css) доступна без сессии: иначе страница входа
+            //рендерится без стилей (браузер получает redirect вместо css)
+            if (path.equals("/static/style.css")) {
+                css(t, CSS.STYLE);
+                return;
+            }
             String user = WebServer.sessionUser(t);
             if (user == null) {
                 redirect(t, "/login");
@@ -64,7 +76,9 @@ public class WebRoutes {
             } else if (path.equals("/server")) {
                 html(t, WebHandlers.serverPage(user));
             } else if (path.equals("/settings")) {
-                html(t, WebHandlers.settingsPage(user, WebSessions.isAdmin(token(t)), null));
+                Map<String, String> q = query(t);
+                String restart = q.get("restart"); // ok|fail — результат POST /sync/restart
+                html(t, WebHandlers.settingsPage(user, WebSessions.isAdmin(token(t)), null, restart));
             } else if (path.equals("/settings/save")) {
                 if (!"POST".equals(t.getRequestMethod())) {
                     redirect(t, "/settings");
@@ -84,7 +98,20 @@ public class WebRoutes {
                 }
                 WebSettings.SaveResult result = WebSettings.save(values);
                 WebServer.STATUS.log(result.ok ? "INFO" : "ERROR", "Настройки: " + result.message);
-                html(t, WebHandlers.settingsPage(user, true, result));
+                html(t, WebHandlers.settingsPage(user, true, result, null));
+            } else if (path.equals("/sync/restart")) {
+                if (!"POST".equals(t.getRequestMethod())) {
+                    redirect(t, "/settings");
+                    return;
+                }
+                if (!WebSessions.isAdmin(token(t))) {
+                    out(t, 403, "text/plain; charset=utf-8", "Доступно только Администратору".getBytes("UTF-8"));
+                    return;
+                }
+                //Перезапуск синхронизации с новыми настройками (без перезапуска программы)
+                javasync2.SyncController.restart();
+                boolean ok = javasync2.SyncController.isRunning();
+                redirect(t, "/settings?restart=" + (ok ? "ok" : "fail"));
             } else if (path.equals("/files")) {
                 Map<String, String> q = query(t);
                 String dir = q.get("dir");
@@ -95,13 +122,13 @@ public class WebRoutes {
                 } catch (NumberFormatException ex) {
                     offset = 0;
                 }
-                html(t, WebHandlers.filesPage(filter, dir, offset));
+                html(t, WebHandlers.filesPage(user, filter, dir, offset));
             } else if (path.equals("/config")) {
-                html(t, WebHandlers.configPage());
+                html(t, WebHandlers.configPage(user));
             } else if (path.equals("/log")) {
-                html(t, WebHandlers.logPage());
+                html(t, WebHandlers.logPage(user));
             } else if (path.equals("/static/style.css")) {
-                text(t, CSS.STYLE);
+                css(t, CSS.STYLE);
             } else {
                 notFound(t);
             }
@@ -123,17 +150,29 @@ public class WebRoutes {
             String user = form.get("username");
             String pass = form.get("password");
             String next = form.get("next");
-            String token = WebSessions.login(user, pass);
-            if (token == null) {
-                redirect(t, "/login?error=" + urlEncode("Неверный логин или пароль"));
+            //Проверка логина/пароля: таблица «пользователи» MySQL либо
+            //локальные пользователи (WebAuth, по образцу RocketBot)
+            WebSessions.LoginResult r = WebSessions.login(user, pass, clientIp(t));
+            if (r.token == null) {
+                redirect(t, "/login?error=" + urlEncode(r.error == null ? "Неверный логин или пароль" : r.error));
                 return;
             }
             if (next == null || !next.startsWith("/") || next.startsWith("//")) {
                 next = "/";
             }
-            t.getResponseHeaders().add("Set-Cookie", WebSessions.COOKIE + "=" + token
+            t.getResponseHeaders().add("Set-Cookie", WebSessions.COOKIE + "=" + r.token
                     + "; Max-Age=43200; HttpOnly; Path=/");
             redirect(t, next);
+        }
+    }
+
+    /** IP клиента для ограничения попыток входа (не более 8 в минуту). */
+    static String clientIp(com.sun.net.httpserver.HttpExchange t) {
+        try {
+            java.net.InetAddress a = t.getRemoteAddress().getAddress();
+            return a == null ? "" : a.getHostAddress();
+        } catch (Exception ex) {
+            return "";
         }
     }
 
@@ -177,6 +216,22 @@ public class WebRoutes {
 
         public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
             json(t, WebHandlers.jsonHealth());
+        }
+    }
+
+    /** GET /api/auth/me — текущая сессия (как в RocketBot). */
+    static class ApiAuthMeHandler implements com.sun.net.httpserver.HttpHandler {
+
+        public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+            String token = token(t);
+            String user = WebSessions.user(token);
+            if (user == null) {
+                out(t, 401, "application/json; charset=utf-8",
+                        "{\"error\":\"unauthorized\"}".getBytes("UTF-8"));
+                return;
+            }
+            json(t, WebHandlers.jsonAuthMe(user, WebSessions.isAdmin(token),
+                    WebSessions.mode(token), WebSessions.role(token)));
         }
     }
 

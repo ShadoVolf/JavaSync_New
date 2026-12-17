@@ -57,6 +57,8 @@ public class WebSmokeTest {
         // 4. login page
         String login = get(base + "/login", null);
         check(login.contains("login-card"), "login page renders");
+        check(login.contains("login-mode"), "login page shows auth mode");
+        check(login.contains("admin / operator"), "login local users note");
 
         // 5. login POST
         Map<String, String> form = new LinkedHashMap<String, String>();
@@ -73,6 +75,9 @@ public class WebSmokeTest {
         check(dash.contains("Обзор"), "dashboard title");
         check(dash.contains("TEST-ID"), "dashboard id");
         check(dash.contains("192.168.0.1:8081"), "dashboard server");
+        check(dash.contains(">admin</span>"), "topbar shows username");
+        check(dash.indexOf("%USERNAME%") < 0, "no username placeholder left");
+        check(dash.contains("<span class=\"badge badge-error\">Остановлены</span>"), "sync state badge rendered");
 
         // 7. files
         String files = get(base + "/files", cookie);
@@ -87,9 +92,11 @@ public class WebSmokeTest {
         String log = get(base + "/log", cookie);
         check(log.contains("smoke test line"), "log page has event");
 
-        // 10. css
-        String css = get(base + "/static/style.css", cookie);
-        check(css.contains("--bg"), "css served");
+        // 10. css доступен и без сессии (страница входа со стилями)
+        //     и с правильным MIME text/css (иначе Chrome блокирует стили)
+        String[] cssResp = getWithContentType(base + "/static/style.css", null);
+        check(cssResp[0].contains("--bg"), "css served without session");
+        check(cssResp[1].startsWith("text/css"), "css served with text/css mime");
 
         // 11. wrong password
         Map<String, String> bad = new LinkedHashMap<String, String>();
@@ -146,6 +153,61 @@ public class WebSmokeTest {
         int saveOp = postCode(base + "/settings/save", opCookie);
         check(saveOp == 403, "settings save forbidden for operator");
 
+        // 19. /api/auth/me без сессии -> 401 (как в RocketBot)
+        code = getCode(base + "/api/auth/me", null);
+        System.out.println("api/auth/me no session: " + code);
+        check(code == 401, "auth me unauthorized");
+
+        // 20. /api/auth/me с сессией — пользователь, роль, режим
+        String me = get(base + "/api/auth/me", cookie);
+        System.out.println("auth me: " + me);
+        check(me.contains("\"user\":\"admin\""), "auth me user");
+        check(me.contains("\"admin\":true"), "auth me admin flag");
+        check(me.contains("\"mode\":\"local\""), "auth me mode local");
+        check(me.contains("\"role\":\""), "auth me role");
+
+        // 21. Обзор: режим входа и состояние циклов синхронизации
+        String dash2 = get(base + "/", cookie);
+        check(dash2.contains("Режим входа"), "dashboard auth mode row");
+        check(dash2.contains("Локальные пользователи"), "dashboard local mode");
+        check(dash2.contains("Циклы синхронизации"), "dashboard sync state row");
+
+        // 22. Настройки: кнопка перезапуска синхронизации (только админ)
+        String settings2 = get(base + "/settings", cookie);
+        check(settings2.contains("Перезапуск синхронизации с новыми настройками"), "settings restart panel");
+        check(settings2.contains("action=\"/sync/restart\""), "settings restart form action");
+        check(settings2.contains("Перезапустить синхронизацию"), "settings restart button");
+        check(settings2.contains("Перезапусков из web"), "settings restarts counter");
+
+        // 23. /sync/restart для оператора -> 403
+        int restartOp = postCode(base + "/sync/restart", opCookie);
+        System.out.println("sync/restart operator: " + restartOp);
+        check(restartOp == 403, "sync restart forbidden for operator");
+
+        // 24. /sync/restart для админа -> 302 (в тестовой среде без регистрации ID — restart=fail)
+        String[] restartResp = postFormLocation(base + "/sync/restart", null, cookie);
+        System.out.println("sync/restart admin: " + restartResp[0] + " -> " + restartResp[1]);
+        check("302".equals(restartResp[0]) && restartResp[1].contains("restart="),
+                "sync restart admin redirect");
+        check(restartResp[1].contains("restart=fail"), "sync restart reports fail without registration");
+        String settingsAfter = get(base + "/settings?restart=fail", cookie);
+        check(settingsAfter.contains("Перезапуск не удался"), "settings shows restart failure");
+
+        // 25. Ограничение перебора: не более 8 попыток входа в минуту с одного IP
+        // (до этого зафиксировано 3 попытки: admin, неверный пароль, operator)
+        Map<String, String> badL = new LinkedHashMap<String, String>();
+        badL.put("username", "admin");
+        badL.put("password", "WRONG");
+        badL.put("next", "/");
+        String[] lastResp = null;
+        for (int i = 0; i < 6; i++) {
+            lastResp = postFormLocation(base + "/login", badL, null); // попытки 4..9
+        }
+        System.out.println("rate limit last: " + lastResp[0] + " -> " + lastResp[1]);
+        String decodedLoc = java.net.URLDecoder.decode(lastResp[1], "UTF-8");
+        check(lastResp[1] != null && decodedLoc.indexOf("Слишком много") >= 0,
+                "login rate limit after 8 attempts per minute");
+
         System.out.println("ALL CHECKS DONE");
         WebServer.stop();
         System.exit(0);
@@ -191,6 +253,26 @@ public class WebSmokeTest {
         return b.toString();
     }
 
+    /** GET: [тело, Content-Type]. */
+    static String[] getWithContentType(String url, String cookie) throws Exception {
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        if (cookie != null) {
+            con.setRequestProperty("Cookie", cookie);
+        }
+        con.setInstanceFollowRedirects(false);
+        con.connect();
+        BufferedReader r = new BufferedReader(new InputStreamReader(con.getInputStream(), "UTF-8"));
+        StringBuffer b = new StringBuffer();
+        String line;
+        while ((line = r.readLine()) != null) {
+            b.append(line).append('\n');
+        }
+        r.close();
+        String ct = con.getContentType();
+        con.disconnect();
+        return new String[]{b.toString(), ct == null ? "" : ct};
+    }
+
     static int getCode(String url, String cookie) throws Exception {
         HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
         if (cookie != null) {
@@ -233,5 +315,36 @@ public class WebSmokeTest {
         }
         con.disconnect();
         return cookie;
+    }
+
+    /** POST формы (или пустого тела) с cookie: [код ответа, Location]. */
+    static String[] postFormLocation(String url, Map<String, String> form, String cookie) throws Exception {
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setInstanceFollowRedirects(false);
+        if (cookie != null) {
+            con.setRequestProperty("Cookie", cookie);
+        }
+        StringBuffer body = new StringBuffer();
+        if (form != null) {
+            for (Map.Entry<String, String> e : form.entrySet()) {
+                if (body.length() > 0) {
+                    body.append('&');
+                }
+                body.append(java.net.URLEncoder.encode(e.getKey(), "UTF-8"))
+                        .append('=').append(java.net.URLEncoder.encode(e.getValue(), "UTF-8"));
+            }
+        }
+        byte[] b = body.toString().getBytes("UTF-8");
+        if (b.length == 0) {
+            b = "x=1".getBytes("UTF-8");
+        }
+        con.getOutputStream().write(b);
+        con.getOutputStream().close();
+        String code = String.valueOf(con.getResponseCode());
+        String loc = con.getHeaderField("Location");
+        con.disconnect();
+        return new String[]{code, loc == null ? "" : loc};
     }
 }

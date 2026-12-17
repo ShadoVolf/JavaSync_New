@@ -9,6 +9,9 @@ import java.util.Random;
  * Сессии web-интерфейса (token -> имя пользователя). Живут до перезапуска
  * (по образцу TCH2200: перезапуск приложения сбрасывает сессии).
  *
+ * Проверка логина/пароля выполняется в WebAuth: по таблице пользователей
+ * MySQL (как в RocketBot), при недоступности БД — локальные пользователи.
+ *
  * @author dima
  */
 public class WebSessions {
@@ -19,39 +22,43 @@ public class WebSessions {
     /** TTL сессии: 12 часов (как в TCH2200) */
     private static final long TTL_MS = 12L * 3600L * 1000L;
 
-    /** Локальные пользователи web-интерфейса (пароли в открытом виде, как в TCH2200) */
-    private static final List<String[]> USERS = new ArrayList<String[]>() {
-        {
-            add(new String[]{"admin", "admin", "1"});      // логин, пароль, is_admin
-            add(new String[]{"operator", "operator", "0"});
-        }
-    };
-
-    /** Активные сессии: [token, user, isAdmin, lastAccessMs] */
+    /** Активные сессии: [token, user, isAdmin, lastAccessMs, mode, role] */
     private static final List<Object[]> SESSIONS = new ArrayList<Object[]>();
     private static final Random RND = new Random();
 
     private WebSessions() {
     }
 
+    /** Результат входа: token либо причина отказа. */
+    public static class LoginResult {
+
+        public final String token;  // null — отказ
+        public final String error;  // причина отказа для страницы входа
+
+        LoginResult(String token, String error) {
+            this.token = token;
+            this.error = error;
+        }
+    }
+
     /**
-     * Проверяет логин/пароль, создаёт сессию.
-     * @return token либо null
+     * Проверяет логин/пароль (WebAuth: таблица «пользователи» MySQL либо
+     * локальные пользователи), создаёт сессию.
      */
-    public static synchronized String login(String user, String pass) {
-        if (user == null || pass == null) {
-            return null;
+    public static synchronized LoginResult login(String user, String pass, String ip) {
+        WebAuth.AuthResult r = WebAuth.login(user, pass, ip);
+        if (!r.ok) {
+            return new LoginResult(null, r.error);
         }
-        for (Iterator<String[]> it = USERS.iterator(); it.hasNext();) {
-            String[] u = it.next();
-            if (u[0].equals(user) && u[1].equals(pass)) {
-                expire();
-                String token = Long.toHexString(System.currentTimeMillis()) + Long.toHexString(RND.nextLong());
-                SESSIONS.add(new Object[]{token, u[0], u[2], Long.valueOf(System.currentTimeMillis())});
-                return token;
-            }
-        }
-        return null;
+        expire();
+        String token = Long.toHexString(System.currentTimeMillis()) + Long.toHexString(RND.nextLong());
+        SESSIONS.add(new Object[]{token, user == null ? "" : user.trim(),
+            Boolean.valueOf(r.admin), Long.valueOf(System.currentTimeMillis()),
+            r.mode, r.role == null ? "" : r.role});
+        WebServer.STATUS.log("INFO", "Вход пользователя " + user + " ("
+                + ("db".equals(r.mode) ? "таблица пользователей MySQL" : "локальные пользователи")
+                + (r.admin ? ", Администратор)" : ")"));
+        return new LoginResult(token, null);
     }
 
     /** Имя пользователя по токену сессии (с проверкой TTL), иначе null. */
@@ -77,10 +84,37 @@ public class WebSessions {
         for (Iterator<Object[]> it = SESSIONS.iterator(); it.hasNext();) {
             Object[] s = it.next();
             if (token.equals(s[0])) {
-                return "1".equals(s[2]);
+                Object adm = s[2];
+                return adm instanceof Boolean ? ((Boolean) adm).booleanValue() : "1".equals(adm);
             }
         }
         return false;
+    }
+
+    /** Режим авторизации сессии ("db"/"local") либо "". */
+    public static synchronized String mode(String token) {
+        Object[] s = session(token);
+        return s == null ? "" : String.valueOf(s[4]);
+    }
+
+    /** Роль пользователя сессии (для отображения) либо "". */
+    public static synchronized String role(String token) {
+        Object[] s = session(token);
+        return s == null ? "" : String.valueOf(s[5]);
+    }
+
+    private static Object[] session(String token) {
+        if (token == null) {
+            return null;
+        }
+        expire();
+        for (Iterator<Object[]> it = SESSIONS.iterator(); it.hasNext();) {
+            Object[] s = it.next();
+            if (token.equals(s[0])) {
+                return s;
+            }
+        }
+        return null;
     }
 
     /** Удаляет сессию. */

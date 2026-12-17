@@ -98,6 +98,11 @@ public class WebStatus {
         m.put("total_errors", Integer.valueOf(totalErrors));
         m.put("total_cycles", Long.valueOf(totalCycles));
         m.put("active_sessions", Integer.valueOf(WebSessions.active()));
+        //Состояние циклов синхронизации (управляются SyncController/web)
+        m.put("sync_running", Boolean.valueOf(javasync2.SyncController.isRunning()));
+        m.put("sync_restarts", Integer.valueOf(javasync2.SyncController.restarts()));
+        m.put("sync_last_restart", javasync2.SyncController.lastRestartMs() > 0
+                ? WebServer.fmtDateTime(javasync2.SyncController.lastRestartMs()) : "");
         return m;
     }
 

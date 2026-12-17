@@ -1,0 +1,248 @@
+package javasync2;
+
+import java.util.HashMap;
+import java.util.Timer;
+
+/**
+ * Управление циклами синхронизации (Timer-задачами) JavaSync2.
+ *
+ * Вынесено из JavaSync2.main(), чтобы web-интерфейс мог перезапустить
+ * синхронизацию с новыми настройками без перезапуска программы:
+ *   SyncController.start(...) — запустить таймеры (как в main);
+ *   SyncController.stop()    — остановить;
+ *   SyncController.restart() — остановить, перечитать опции с сервера
+ *                              (ForceLoadOptions) и запустить заново
+ *                              с новым интервалом Time и новыми каталогами.
+ *
+ * Java 1.6.
+ *
+ * @author dima
+ */
+public class SyncController {
+
+    /** Таймер основного цикла синхронизации файлов (SyncFiles). */
+    private static Timer syncTimer;
+    /** Таймер Run-файлов (Current1.mdb/Current2.mdb/TTSProduction.mdb). */
+    private static Timer runsTimer;
+    /** Таймер настроек/профилей (syncSetupFiles). */
+    private static Timer setupTimer;
+
+    private static volatile boolean running = false;
+    private static volatile long lastStartMs = 0;
+    private static volatile long lastStopMs = 0;
+    private static volatile long lastRestartMs = 0;
+    private static volatile int restarts = 0;
+    private static volatile String lastResult = "";
+
+    private SyncController() {
+    }
+
+    /** Запущены ли сейчас циклы синхронизации. */
+    public static boolean isRunning() {
+        return running;
+    }
+
+    /** Время последнего запуска (мс, 0 — ещё не запускался). */
+    public static long lastStartMs() {
+        return lastStartMs;
+    }
+
+    /** Время последней остановки (мс, 0 — не останавливался). */
+    public static long lastStopMs() {
+        return lastStopMs;
+    }
+
+    /** Время последнего перезапуска из web (мс, 0 — не было). */
+    public static long lastRestartMs() {
+        return lastRestartMs;
+    }
+
+    /** Сколько было перезапусков из web. */
+    public static int restarts() {
+        return restarts;
+    }
+
+    /** Результат последнего запуска/перезапуска (для страниц web). */
+    public static String lastResult() {
+        return lastResult;
+    }
+
+    /**
+     * Останавливает все циклы синхронизации. Возвращает true, если что-то
+     * было запущено и остановлено.
+     */
+    public static synchronized boolean stop() {
+        boolean wasRunning = running;
+        cancelTimer(syncTimer);
+        cancelTimer(runsTimer);
+        cancelTimer(setupTimer);
+        syncTimer = null;
+        runsTimer = null;
+        setupTimer = null;
+        running = false;
+        lastStopMs = System.currentTimeMillis();
+        if (wasRunning) {
+            web.WebServer.STATUS.log("INFO", "Циклы синхронизации остановлены");
+        }
+        return wasRunning;
+    }
+
+    /**
+     * Запускает циклы синхронизации с текущими опциями. Логика повторяет
+     * JavaSync2.main(): Runs_Sync (если RunsFilesSyncronization=1 и тип
+     * станции не 8), syncSetupFiles (если SetupFilesSyncronization=1) и
+     * основной цикл SyncFiles; интервал — опция Time (сек).
+     *
+     * @return сообщение о результате
+     */
+    public static synchronized String start() {
+        String id = ClassConstants.get_ID();
+        if (id == null || id.length() == 0) {
+            lastResult = "Клиент не зарегистрирован (ID программы неизвестен)";
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+            return lastResult;
+        }
+        HashMap server = OptionsSync.getServer();
+        if (server == null) {
+            server = OptionsSync.getLocalServer();
+        }
+        if (server == null || server.get("IP") == null || server.get("Port") == null) {
+            lastResult = "Сервер синхронизации не выбран";
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+            return lastResult;
+        }
+        String serverIP = String.valueOf(server.get("IP"));
+        int serverPort;
+        try {
+            serverPort = Integer.parseInt(String.valueOf(server.get("Port")).trim());
+        } catch (NumberFormatException ex) {
+            serverPort = 0;
+        }
+
+        // Опции: серверные, при недоступности — локальный JSON
+        HashMap options = ClassConstants.get_Options();
+        if (options == null) {
+            options = LocalRegSettings.getOptions();
+        }
+        if (options == null || options.isEmpty()) {
+            lastResult = "Опции не загружены (сервер недоступен, локального файла нет)";
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+            return lastResult;
+        }
+
+        int timeSec;
+        try {
+            timeSec = Integer.parseInt(String.valueOf(options.get("Time")).trim());
+            if (timeSec < 1) {
+                timeSec = 1;
+            }
+        } catch (Exception ex) {
+            timeSec = 20;
+        }
+
+        cancelTimer(syncTimer);
+        cancelTimer(runsTimer);
+        cancelTimer(setupTimer);
+        syncTimer = null;
+        runsTimer = null;
+        setupTimer = null;
+
+        int startedCycles = 0;
+
+        // Run-файлы: не для типа станции 8
+        String runsEnabled = String.valueOf(options.get("RunsFilesSyncronization"));
+        if ("1".equals(runsEnabled)) {
+            try {
+                utyl u = new utyl();
+                String machineType = u.getMachineType(id);
+                if (machineType != null && !machineType.equals("8")) {
+                    runsTimer = new Timer();
+                    runsTimer.schedule(new Runs_Sync(id, serverIP, serverPort),
+                            15000, timeSec * 1000L * 10L);
+                    startedCycles++;
+                }
+            } catch (Exception ex) {
+                web.WebServer.STATUS.log("ERROR", "Запуск Runs_Sync: " + ex);
+            }
+        }
+
+        // Настройки/профили
+        String setupEnabled = String.valueOf(options.get("SetupFilesSyncronization"));
+        if ("1".equals(setupEnabled)) {
+            setupTimer = new Timer();
+            setupTimer.schedule(new syncSetupFiles(id, serverIP, serverPort),
+                    30000, timeSec * 1000L * 5L);
+            startedCycles++;
+        }
+
+        // Основной цикл файлов
+        syncTimer = new Timer();
+        syncTimer.schedule(new SyncFiles(id, serverIP, serverPort),
+                5000, timeSec * 1000L);
+        startedCycles++;
+
+        running = true;
+        lastStartMs = System.currentTimeMillis();
+        web.WebServer.STATUS.serverIP = serverIP;
+        web.WebServer.STATUS.serverPort = serverPort;
+        lastResult = "Запущено циклов: " + startedCycles + " (интервал " + timeSec + " с)";
+        web.WebServer.STATUS.log("INFO", "Циклы синхронизации запущены: "
+                + startedCycles + " таймеров, интервал " + timeSec + " с, сервер "
+                + serverIP + ":" + serverPort);
+        return lastResult;
+    }
+
+    /**
+     * Перезапуск с новыми настройками: остановка, принудительное чтение
+     * опций с сервера (ForceLoadOptions — те же, что сохраняет страница
+     * «Настройки») и запуск таймеров заново. Вызывается кнопкой на
+     * странице «Настройки» (POST /sync/restart, только Администратор).
+     *
+     * @return сообщение о результате для страницы
+     */
+    public static synchronized String restart() {
+        restarts++;
+        lastRestartMs = System.currentTimeMillis();
+        stop();
+        String id = ClassConstants.get_ID();
+        if (id == null || id.length() == 0) {
+            lastResult = "Клиент не зарегистрирован (ID программы неизвестен)";
+            web.WebServer.STATUS.log("ERROR", "Перезапуск синхронизации: " + lastResult);
+            return lastResult;
+        }
+        // перечитываем опции с сервера — страница «Настройки» сохраняет их туда же
+        try {
+            utyl u = new utyl();
+            HashMap fresh = u.ForceLoadOptions(id);
+            if (fresh == null || fresh.isEmpty()) {
+                lastResult = "Сервер не отдал опции — перезапуск с локальными настройками";
+                web.WebServer.STATUS.log("ERROR", "Перезапуск: " + lastResult);
+                // продолжаем с локальными (start() сам возьмёт LocalRegSettings)
+            } else {
+                String serial = "";
+                if (OptionsSync.getConfig() != null
+                        && OptionsSync.getConfig().get("Serial#") != null) {
+                    serial = String.valueOf(OptionsSync.getConfig().get("Serial#"));
+                }
+                LocalRegSettings.save(id, serial,
+                        utyl.getIPLocal(), "JavaSync2", fresh);
+                web.WebServer.STATUS.log("INFO", "Перезапуск: опции перечитаны с сервера ("
+                        + fresh.size() + " полей)");
+            }
+        } catch (Exception ex) {
+            lastResult = "Ошибка чтения опций (" + ex + ") — перезапуск с локальными";
+            web.WebServer.STATUS.log("ERROR", "Перезапуск: " + lastResult);
+        }
+        return start();
+    }
+
+    private static void cancelTimer(Timer t) {
+        if (t != null) {
+            try {
+                t.cancel();
+            } catch (Throwable ignore) {
+                // уже отменён
+            }
+        }
+    }
+}
