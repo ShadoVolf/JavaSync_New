@@ -161,10 +161,17 @@ public class WebAuth {
                 noteDbFailure(ex);
             }
         } else {
-            WebLog.detail("AUTH", "БД авторизации не настроена (WebAuthHost/WebAuthDatabase/WebAuthUser)"
-                    + " — проверка по локальным пользователям");
+            WebLog.detail("AUTH", "БД авторизации не настроена (" + missingAuthKeys()
+                    + ") — проверка по локальным пользователям admin/operator");
         }
         AuthResult local = authLocal(normUser, pass);
+        if (!local.ok && !dbConfigured()) {
+            // чтобы вместо «неправильный логин» сразу было видно, почему реальный
+            // логин не мог пройти: БД авторизации просто не настроена
+            return AuthResult.deny("local", local.error
+                    + " (" + missingAuthKeys()
+                    + " — работают только локальные admin/operator)");
+        }
         if (!local.ok && dbConfigured() && dbRecentlyFailed()) {
             // пользователь узнаёт, что БД недоступна и вход шёл по локальным,
             // а не что его «логин неправильный»
@@ -201,6 +208,36 @@ public class WebAuth {
             }
         }
         return DEFAULT_FEATURE;
+    }
+
+    /**
+     * Что именно не настроено для авторизации по БД — для честного сообщения
+     * в консоли и на странице входа. Пустая строка — всё на месте (dbConfigured()).
+     */
+    static String missingAuthKeys() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        if (conf == null) {
+            return "Sync.config не загружен (конфигурация пуста)";
+        }
+        String enabled = str(conf.get(CFG_ENABLED), "1").trim();
+        if ("0".equals(enabled)) {
+            return CFG_ENABLED + ":0 — авторизация по БД выключена";
+        }
+        StringBuffer miss = new StringBuffer();
+        if (authHost(conf).length() == 0) {
+            miss.append(CFG_HOST).append(", ");
+        }
+        if (str(conf.get(CFG_DATABASE), "").trim().length() == 0) {
+            miss.append(CFG_DATABASE).append(", ");
+        }
+        if (str(conf.get(CFG_USER), "").trim().length() == 0) {
+            miss.append(CFG_USER).append(", ");
+        }
+        if (miss.length() == 0) {
+            return "";
+        }
+        return "в Sync.config нет ключей "
+                + miss.substring(0, miss.length() - 2);
     }
 
     /** Настроена ли БД авторизации в Sync.config. */

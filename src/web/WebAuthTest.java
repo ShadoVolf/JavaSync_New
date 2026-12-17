@@ -131,6 +131,28 @@ public class WebAuthTest {
         check(!WebAuth.dbConfigured(), "db not configured when no keys");
         check("Локальные пользователи".equals(WebAuth.modeTitle()), "mode title local");
 
+        // --- missingAuthKeys: точный список незаданных ключей для честного сообщения ---
+        String mk = WebAuth.missingAuthKeys();
+        check(mk.indexOf("WebAuthDatabase") >= 0 && mk.indexOf("WebAuthUser") >= 0,
+                "missingAuthKeys lists WebAuthDatabase/WebAuthUser");
+        javasync2.OptionsSync.setConfig(null);
+        check(WebAuth.missingAuthKeys().indexOf("не загружен") > 0,
+                "missingAuthKeys reports empty config");
+        java.util.LinkedHashMap cfgOff = new java.util.LinkedHashMap();
+        cfgOff.put(WebAuth.CFG_ENABLED, "0");
+        javasync2.OptionsSync.setConfig(cfgOff);
+        check(WebAuth.missingAuthKeys().indexOf("выключена") > 0,
+                "missingAuthKeys reports WebAuthEnabled:0");
+        javasync2.OptionsSync.setConfig(cfgFb);
+        check(WebAuth.missingAuthKeys().length() == 0, "missingAuthKeys empty when configured");
+        // при незаданной БД отказ локального входа содержит честную причину
+        javasync2.OptionsSync.setConfig(new java.util.LinkedHashMap());
+        WebAuth.AuthResult denied = WebAuth.login("Прокофьев Д.В.", "secret", "127.0.0.1");
+        check(!denied.ok && denied.error.indexOf("нет ключей") > 0
+                && denied.error.indexOf("WebAuthDatabase") > 0
+                && denied.error.indexOf("admin/operator") > 0,
+                "local deny explains missing DB config");
+
         System.out.println(failed == 0 ? "WEBAUTH TESTS PASSED" : ("WEBAUTH TESTS FAILED: " + failed));
         System.exit(failed == 0 ? 0 : 1);
     }

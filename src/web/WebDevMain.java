@@ -4,17 +4,50 @@ import java.util.LinkedHashMap;
 
 /**
  * Мини-обёртка для ручного запуска web-сервера без клиента (для отладки/теста).
+ *
+ * Сначала читает Sync.config из текущего каталога — как основной клиент
+ * (ConfigUtils.ReadConfig.Read("Sync", "")). Без этого ключи WebAuth*
+ * (сервер/база/пользователь MySQL авторизации), Serial# и остальные
+ * настройки не попадают в программу: проверка логина идёт только по
+ * локальным admin/operator, а вход под реальными логинами (например
+ * «Прокофьев Д.В.») всегда даёт «Неверный логин или пароль».
+ *
+ * Поверх файла накладываются только dev-настройки: WebEnabled=1 и
+ * порт 18080, если в файле не задан WebPort. Serial# и Equipment
+ * подставляются в STATUS (серийный номер в заголовке входа и на
+ * «Обзоре»). Сам файл не пересоздаётся и не изменяется; если конфига
+ * нет, dev-режим работает по-прежнему со встроенными настройками.
+ *
+ * @author dima
  */
 public class WebDevMain {
 
     public static void main(String[] args) throws Exception {
         LinkedHashMap conf = new LinkedHashMap();
+        String path = ConfigUtils.WriteConfig.GetFullPath("Sync", "");
+        try {
+            LinkedHashMap file = ConfigUtils.ReadConfig.Read("Sync", "");
+            conf.putAll(file);
+            System.out.println("[WebDevMain] Sync.config загружен: " + path
+                    + " (ключей: " + file.size() + ")");
+        } catch (Exception ex) {
+            System.out.println("[WebDevMain] Sync.config не прочитан (" + ex
+                    + ") — работают только встроенные настройки dev-режима");
+        }
         conf.put(WebServer.PARAM_ENABLED, "1");
-        conf.put(WebServer.PARAM_PORT, "18080");
+        Object port = conf.get(WebServer.PARAM_PORT);
+        if (port == null || String.valueOf(port).trim().length() == 0
+                || !String.valueOf(port).trim().matches("[0-9]+")) {
+            conf.put(WebServer.PARAM_PORT, "18080");
+        }
         javasync2.OptionsSync.setConfig(conf);
 
+        Object serial = conf.get("Serial#");
+        if (serial != null && String.valueOf(serial).trim().length() > 0
+                && String.valueOf(serial).indexOf("###") < 0) {
+            WebServer.STATUS.serial = String.valueOf(serial).trim();
+        }
         WebServer.STATUS.id = "TEST-ID";
-        WebServer.STATUS.serial = "SER123";
         WebServer.STATUS.ip = "127.0.0.1";
         WebServer.STATUS.serverIP = "192.168.0.1";
         WebServer.STATUS.serverPort = 8081;

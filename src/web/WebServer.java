@@ -94,7 +94,8 @@ public class WebServer {
             WebLog.detail("AUTH", "Режим авторизации: " + (WebAuth.dbConfigured()
                     ? "MySQL, " + authSummary() + ", драйвер: "
                         + (WebAuth.mysqlDriver() != null ? "найден" : "НЕ НАЙДЕН (lib/MySQL)")
-                    : "локальные пользователи admin/operator (MySQL не настроена)")
+                    : "локальные пользователи admin/operator (MySQL не настроена: "
+                        + WebAuth.missingAuthKeys() + ")")
                     + ", подробный лог: " + (WebLog.isVerbose() ? "включён" : "выключён"));
         } catch (IOException ex) {
             System.err.println("[WebServer] start failed on port " + port + ": " + ex);
