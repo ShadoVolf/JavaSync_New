@@ -78,6 +78,9 @@ public class WebStatus {
             }
             log.add(new String[]{new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()), level, message});
         }
+        //Консольный лог как у основного приложения javasync2: событие журнала
+        //web-интерфейса дублируется в консоль (12:34:56 [INFO] сообщение)
+        WebLog.line(level, message);
     }
 
     /**

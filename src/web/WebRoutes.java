@@ -140,9 +140,18 @@ public class WebRoutes {
 
         public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
             String method = t.getRequestMethod();
+            //Подробный лог запроса: кто, куда, заголовки формы — видно в консоли
+            WebLog.detail("HTTP", method + " " + t.getRequestURI()
+                    + " от " + clientIp(t)
+                    + "; Content-Type: " + header(t, "Content-Type")
+                    + "; Content-Length: " + header(t, "Content-Length"));
             if ("GET".equals(method)) {
                 Map<String, String> q = query(t);
                 String error = q.get("error");
+                if (error != null && error.length() > 0) {
+                    WebLog.detail("HTTP", "Страница входа: предыдущая попытка отклонена ("
+                            + WebLog.dump(error) + ")");
+                }
                 html(t, WebHandlers.loginPage(error, q.get("next")));
                 return;
             }
@@ -150,19 +159,38 @@ public class WebRoutes {
             String user = form.get("username");
             String pass = form.get("password");
             String next = form.get("next");
+            //Подробный лог формы входа: логин — с кодами символов (U+041F и т.п.),
+            //пароль — только длина, значение в лог не попадает
+            WebLog.detail("AUTH", "Форма входа: username=" + WebLog.dump(user)
+                    + " (символов " + (user == null ? -1 : user.length()) + ")"
+                    + ", password: " + (pass == null ? "отсутствует" : ("символов " + pass.length()))
+                    + ", next=" + WebLog.dump(next));
             //Проверка логина/пароля: таблица «пользователи» MySQL либо
             //локальные пользователи (WebAuth, по образцу RocketBot)
             WebSessions.LoginResult r = WebSessions.login(user, pass, clientIp(t));
             if (r.token == null) {
+                WebLog.detail("AUTH", "Вход отклонён: " + r.error + " -> redirect /login?error=...");
                 redirect(t, "/login?error=" + urlEncode(r.error == null ? "Неверный логин или пароль" : r.error));
                 return;
             }
+            WebLog.detail("AUTH", "Вход разрешён, сессия создана (роль: " + WebSessions.role(r.token)
+                    + ", режим: " + WebSessions.mode(r.token) + ")");
             if (next == null || !next.startsWith("/") || next.startsWith("//")) {
                 next = "/";
             }
             t.getResponseHeaders().add("Set-Cookie", WebSessions.COOKIE + "=" + r.token
                     + "; Max-Age=43200; HttpOnly; Path=/");
             redirect(t, next);
+        }
+    }
+
+    /** Заголовок запроса ("" — если нет). */
+    static String header(com.sun.net.httpserver.HttpExchange t, String name) {
+        try {
+            java.util.List<String> v = t.getRequestHeaders().get(name);
+            return v == null || v.isEmpty() ? "" : String.valueOf(v.get(0));
+        } catch (Exception ex) {
+            return "";
         }
     }
 

@@ -75,6 +75,48 @@ public class WebAuthTest {
         WebAuth.AuthResult bad = WebAuth.login("admin", "nope", "10.1.1.3");
         check(!bad.ok && bad.error != null, "local bad password denied");
 
+        // --- разбор формы входа: кириллический логин (URL-encoded UTF-8) ---
+        String enc = java.net.URLEncoder.encode("Прокофьев Д.В.", "UTF-8");
+        java.util.Map form = WebServer.parseForm("username=" + enc + "&password=admin&next=%2F");
+        check("Прокофьев Д.В.".equals(form.get("username")), "parseForm cyrillic login decoded");
+        check("admin".equals(form.get("password")) && "/".equals(form.get("next")),
+                "parseForm other fields intact");
+        // логин с неразрывным пробелом доходит как есть — нормализуется в WebAuth.login
+        java.util.Map form2 = WebServer.parseForm("username=%D0%9F%D1%80%D0%BE%D0%BA%D0%BE%D1%84%D1%8C%D0%B5%D0%B2%C2%A0%D0%94.%D0%92.");
+        check("Прокофьев\u00A0Д.В.".equals(form2.get("username")), "parseForm NBSP preserved for normalization");
+        check("Прокофьев Д.В.".equals(WebAuth.normalizeLogin((String) form2.get("username"))),
+                "parseForm+normalizeLogin give canonical login");
+
+        // --- подробный лог: dump показывает коды кириллицы и неразрывный пробел ---
+        String d1 = WebLog.dump("Прокофьев Д.В.");
+        check(d1.indexOf("\\u041F") == 0 && d1.indexOf(" \\u0414.") > 0 && d1.endsWith("\\u0412."),
+                "dump shows cyrillic as \\uXXXX and keeps ASCII");
+        check(WebLog.dump("a\u00A0b").equals("a\\u00A0b"), "dump exposes NBSP");
+        check(WebServer.maskFormPassword("username=x&password=secret&next=%2F")
+                .equals("username=x&password=***&next=%2F"), "maskFormPassword hides password");
+        check(WebServer.maskFormPassword("password=secret").equals("password=***"),
+                "maskFormPassword hides password at end");
+
+        // --- хост БД: WebAuthHost, при отсутствии — MySql_Server_Main ---
+        java.util.LinkedHashMap cfgFb = new java.util.LinkedHashMap();
+        cfgFb.put("MySql_Server_Main", "172.16.20.30");
+        cfgFb.put("MySql_Server_Main_Port", "3306");
+        cfgFb.put(WebAuth.CFG_DATABASE, "main");
+        cfgFb.put(WebAuth.CFG_USER, "root");
+        javasync2.OptionsSync.setConfig(cfgFb);
+        check(WebAuth.dbConfigured(), "db configured via MySql_Server_Main fallback");
+        check("172.16.20.30".equals(WebAuth.authHost(cfgFb)), "authHost fallback");
+        check(WebAuth.authPort(cfgFb) == 3306, "authPort fallback");
+        check("MySql_Server_Main".equals(WebAuth.authHostSource(cfgFb)), "authHostSource fallback");
+        cfgFb.put(WebAuth.CFG_HOST, "10.0.0.5");
+        cfgFb.put(WebAuth.CFG_PORT, "3307");
+        check("10.0.0.5".equals(WebAuth.authHost(cfgFb)) && WebAuth.authPort(cfgFb) == 3307
+                && "WebAuthHost".equals(WebAuth.authHostSource(cfgFb)), "explicit WebAuthHost wins");
+        // тип хранимого пароля для лога
+        check("hex MD5".equals(WebAuth.storedType("5EBE2294ECD0E0F08EAB7690D2A6EE69")), "storedType md5");
+        check("пусто".equals(WebAuth.storedType("  ")), "storedType empty");
+        check(WebAuth.storedType("пароль123").indexOf("открытым текстом") == 0, "storedType plaintext");
+
         // --- драйвер из lib/MySQL (запуск из каталога репозитория) ---
         Object drv = WebAuth.mysqlDriver();
         if (drv != null) {

@@ -62,6 +62,11 @@ public class WebAuth {
     public static final String CFG_ADMIN_ROLE = "WebAuthAdminRole";
     public static final String CFG_FEATURE = "WebAuthFeature";
 
+    /** Общий хост MySQL из Sync.config (как в шаблоне): если WebAuthHost не
+     *  задан, авторизация берёт его же — отдельная настройка не нужна. */
+    public static final String FALLBACK_HOST = "MySql_Server_Main";
+    public static final String FALLBACK_PORT = "MySql_Server_Main_Port";
+
     /** Значения по умолчанию (как в RocketBot). */
     public static final String DEFAULT_USERS_TABLE = "пользователи";
     public static final String DEFAULT_USERS_TABLE_2 = "users";
@@ -123,6 +128,8 @@ public class WebAuth {
      */
     public static AuthResult login(String user, String pass, String ip) {
         if (user == null || pass == null || pass.length() == 0) {
+            WebLog.detail("AUTH", "Отказ ещё до проверки: "
+                    + (user == null ? "логин не передан" : "пароль пустой/не передан"));
             return AuthResult.deny("local", "Неверный логин или пароль");
         }
         // нормализация логина: неразрывные пробелы -> обычные, схлопывание
@@ -130,23 +137,42 @@ public class WebAuth {
         // сохраняет внутренний пробел)
         String normUser = normalizeLogin(user);
         if (normUser.length() == 0) {
+            WebLog.detail("AUTH", "Отказ ещё до проверки: логин из одних пробелов");
             return AuthResult.deny("local", "Неверный логин или пароль");
         }
+        WebLog.detail("AUTH", "Проверка логина: введён " + WebLog.dump(user)
+                + " -> нормализован " + WebLog.dump(normUser)
+                + " (ключ сравнения " + WebLog.dump(loginKey(normUser)) + ")");
         if (!loginAllowed(ip)) {
+            WebLog.detail("AUTH", "Отказ: превышен лимит попыток входа с IP " + ip
+                    + " (не более " + MAX_ATTEMPTS_PER_MINUTE + " в минуту)");
             return AuthResult.deny(currentMode(), "Слишком много попыток входа, подождите минуту");
         }
         if (dbConfigured()) {
             try {
+                WebLog.detail("AUTH", "Проверка по БД: " + dbDescribe());
                 AuthResult r = authByDb(normUser, pass);
                 if (r != null) {
                     return r;
                 }
                 // r == null: схема авторизации в БД не готова — фолбэк ниже
             } catch (Exception ex) {
+                WebLog.detail("ERROR", "Проверка по БД не удалась: " + ex);
                 noteDbFailure(ex);
             }
+        } else {
+            WebLog.detail("AUTH", "БД авторизации не настроена (WebAuthHost/WebAuthDatabase/WebAuthUser)"
+                    + " — проверка по локальным пользователям");
         }
-        return authLocal(user, pass);
+        AuthResult local = authLocal(normUser, pass);
+        if (!local.ok && dbConfigured() && dbRecentlyFailed()) {
+            // пользователь узнаёт, что БД недоступна и вход шёл по локальным,
+            // а не что его «логин неправильный»
+            return AuthResult.deny("local", "Неверный логин или пароль; авторизация по БД сейчас"
+                    + " недоступна (" + shortDbFailReason() + "), работает локальный вход admin/operator"
+                    + " — подробности в консоли программы");
+        }
+        return local;
     }
 
     /** Режим, который будет использован следующим входом (для страницы /login). */
@@ -187,10 +213,58 @@ public class WebAuth {
         if ("0".equals(enabled)) {
             return false;
         }
-        String host = str(conf.get(CFG_HOST), "").trim();
+        String host = authHost(conf);
         String db = str(conf.get(CFG_DATABASE), "").trim();
         String user = str(conf.get(CFG_USER), "").trim();
         return host.length() > 0 && db.length() > 0 && user.length() > 0;
+    }
+
+    // ------------------------------------------------- хост БД авторизации
+
+    /**
+     * Хост MySQL авторизации: WebAuthHost, при отсутствии — общий
+     * MySql_Server_Main из Sync.config (тот же сервер MySQL, что и у других
+     * программ: RocketBot и т.д.). Пустая строка — не задан.
+     */
+    static String authHost(LinkedHashMap conf) {
+        String h = conf == null ? "" : str(conf.get(CFG_HOST), "").trim();
+        if (h.length() > 0) {
+            return h;
+        }
+        return conf == null ? "" : str(conf.get(FALLBACK_HOST), "").trim();
+    }
+
+    /** Порт MySQL авторизации: WebAuthPort, при отсутствии — MySql_Server_Main_Port, иначе 3306. */
+    static int authPort(LinkedHashMap conf) {
+        String p = conf == null ? "" : str(conf.get(CFG_PORT), "").trim();
+        if (p.length() > 0) {
+            int v = parse(p, -1);
+            if (v > 0) {
+                return v;
+            }
+        }
+        String fp = conf == null ? "" : str(conf.get(FALLBACK_PORT), "").trim();
+        return parse(fp, DEFAULT_PORT);
+    }
+
+    /** Откуда взят хост БД (для консольного лога): "WebAuthHost" | "MySql_Server_Main" | "не задан". */
+    static String authHostSource(LinkedHashMap conf) {
+        if (conf == null) {
+            return "не задан";
+        }
+        String h = str(conf.get(CFG_HOST), "").trim();
+        if (h.length() > 0) {
+            return CFG_HOST;
+        }
+        return str(conf.get(FALLBACK_HOST), "").trim().length() > 0 ? FALLBACK_HOST : "не задан";
+    }
+
+    /** Краткое описание проверки по БД для консольного лога. */
+    private static String dbDescribe() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        return authHost(conf) + ":" + authPort(conf) + "/" + str(conf.get(CFG_DATABASE), "").trim()
+                + ", пользователь БД: " + str(conf.get(CFG_USER), "").trim()
+                + ", хост из " + authHostSource(conf);
     }
 
     // ------------------------------------------------------------- лимит попыток
@@ -236,10 +310,13 @@ public class WebAuth {
         for (int i = 0; i < LOCAL_USERS.length; i++) {
             if (LOCAL_USERS[i][0].equals(user) && LOCAL_USERS[i][1].equals(pass)) {
                 boolean adm = "1".equals(LOCAL_USERS[i][2]);
+                WebLog.detail("AUTH", "Локальный вход выполнен: " + LOCAL_USERS[i][0]);
                 return new AuthResult(true, adm, "local",
                         adm ? "Локальный администратор" : "Локальный оператор", null);
             }
         }
+        WebLog.detail("AUTH", "Локальный вход не подошёл: логин " + WebLog.dump(user)
+                + " не является локальным (admin/operator)");
         return AuthResult.deny("local", "Неверный логин или пароль");
     }
 
@@ -256,8 +333,20 @@ public class WebAuth {
     private static void noteDbFailure(Throwable ex) {
         dbFailUntil = System.currentTimeMillis() + DB_RETRY_MS;
         dbFailReason = String.valueOf(ex);
+        WebLog.detail("ERROR", "WebAuth: MySQL недоступна (" + ex.getClass().getSimpleName()
+                + ") — вход по локальным пользователям");
         WebServer.STATUS.log("SERVER", "WebAuth: MySQL недоступна (" + ex.getClass().getSimpleName()
                 + ") — вход по локальным пользователям");
+    }
+
+    /** Короткая причина недоступности БД (для страницы входа). */
+    private static String shortDbFailReason() {
+        String r = dbFailReason == null ? "" : dbFailReason;
+        int p = r.indexOf(": ");
+        if (p > 0) {
+            r = r.substring(p + 2);
+        }
+        return r.length() > 120 ? r.substring(0, 120) + "…" : r;
     }
 
     static String dbFailReason() {
@@ -276,8 +365,8 @@ public class WebAuth {
                     + "(classpath или lib/MySQL/mysql-connector-java-*.jar)");
         }
         LinkedHashMap conf = OptionsSync.getConfig();
-        String host = str(conf.get(CFG_HOST), "").trim();
-        int port = parse(str(conf.get(CFG_PORT), String.valueOf(DEFAULT_PORT)), DEFAULT_PORT);
+        String host = authHost(conf);
+        int port = authPort(conf);
         String database = str(conf.get(CFG_DATABASE), "").trim();
         String dbUser = str(conf.get(CFG_USER), "").trim();
         String dbPass = str(conf.get(CFG_PASSWORD), "");
@@ -292,11 +381,15 @@ public class WebAuth {
             String url = "jdbc:mysql://" + host + ":" + port + "/" + database
                     + "?useUnicode=true&characterEncoding=UTF-8&connectTimeout="
                     + CONNECT_TIMEOUT_MS + "&socketTimeout=" + SOCKET_TIMEOUT_MS;
+            WebLog.detail("AUTH", "Подключение к MySQL: " + url + ", пользователь БД: " + dbUser);
             con = h.connect(url, dbUser, dbPass);
+            WebLog.detail("AUTH", "Подключение к MySQL открыто");
 
             // таблица пользователей: заданная, иначе users
             List columns = tableColumns(con, usersTable);
             if (columns.isEmpty() && !DEFAULT_USERS_TABLE_2.equalsIgnoreCase(usersTable)) {
+                WebLog.detail("AUTH", "Таблица «" + usersTable + "» не найдена — пробуем «"
+                        + DEFAULT_USERS_TABLE_2 + "»");
                 usersTable = DEFAULT_USERS_TABLE_2;
                 columns = tableColumns(con, usersTable);
             }
@@ -306,6 +399,8 @@ public class WebAuth {
             String loginCol = pickColumn(columns, LOGIN_CANDIDATES);
             String passwordCol = pickColumn(columns, PASSWORD_CANDIDATES);
             String roleCol = pickColumn(columns, ROLE_CANDIDATES);
+            WebLog.detail("AUTH", "Таблица «" + usersTable + "»: колонки " + columns
+                    + " -> логин: " + loginCol + ", пароль: " + passwordCol + ", роль: " + roleCol);
             if (loginCol == null || passwordCol == null) {
                 throw new IllegalStateException("В таблице «" + usersTable
                         + "» не найдены колонки логина/пароля");
@@ -316,40 +411,59 @@ public class WebAuth {
             // логин может быть вида «Прокофьев Д.В.», а в БД пробелы могут
             // отличаться (НБП из Word, двойные пробелы, «Д. В.» вместо «Д.В.»)
             List all = null;
+            WebLog.detail("AUTH", "SQL: SELECT «" + loginCol + "», «" + passwordCol + "», «"
+                    + (roleCol == null ? "—" : roleCol) + "» FROM «" + usersTable
+                    + "» WHERE «" + loginCol + "» = " + WebLog.dump(user) + " LIMIT 1");
             Map row = queryUserExact(con, usersTable, loginCol, passwordCol, roleCol, user);
             String matchNote = "точное совпадение";
             if (row == null) {
+                WebLog.detail("AUTH", "Точного совпадения нет — полный обход таблицы и"
+                        + " сравнение без пробелов/регистра");
                 all = queryUsersAll(con, usersTable, loginCol, passwordCol, roleCol);
                 row = matchUserWithoutSpaces(all, user);
                 matchNote = "совпадение без учёта пробелов";
             }
             if (row == null) {
+                WebLog.detail("AUTH", "Совпадений нет ни точно, ни без пробелов");
                 WebServer.STATUS.log("SERVER", "WebAuth: пользователь «" + user
                         + "» не найден в таблице «" + usersTable + "» (" + describeLogins(all) + ")");
                 return AuthResult.deny("db", "Неверный логин или пароль");
             }
+            WebLog.detail("AUTH", "Пользователь найден (" + matchNote + "), проверка пароля"
+                    + " (хранится: " + storedType(str(row.get("__password__"), null))
+                    + ", введено символов: " + pass.length() + ")");
             if (!verifyPassword(str(row.get("__password__"), null), pass)) {
+                WebLog.detail("AUTH", "Пароль не совпал (" + matchNote + ")");
                 WebServer.STATUS.log("SERVER", "WebAuth: пользователь «" + user
                         + "» найден (" + matchNote + "), но пароль не совпал");
                 return AuthResult.deny("db", "Неверный логин или пароль");
             }
+            WebLog.detail("AUTH", "Пароль совпал");
             Object roleId = row.get("__role__");
             if (roleId == null || String.valueOf(roleId).trim().length() == 0) {
                 // без роли нет ни «Администратора», ни права JavaSync_Web
+                WebLog.detail("AUTH", "Отказ: роль не задана");
                 WebServer.STATUS.log("SERVER", "WebAuth: вход «" + user + "»: пароль верный, но роль не задана "
                         + (roleCol == null ? "(в таблице нет колонки роли)" : "(поле «" + roleCol + "» пусто)"));
                 return AuthResult.deny("db", roleCol == null
                         ? "Недостаточно прав: в таблице «" + usersTable + "» нет колонки роли"
                         : "Недостаточно прав: у пользователя «" + user + "» не заполнена роль");
             }
+            WebLog.detail("AUTH", "Роль пользователя: " + roleId);
 
             // имя роли из справочника
             String roleName = resolveRoleName(con, rolesTable, roleId);
+            WebLog.detail("AUTH", "Имя роли (" + rolesTable + "): "
+                    + (roleName == null ? "не найдено в справочнике" : "«" + roleName + "»"));
             if (roleName != null && roleName.equalsIgnoreCase(adminRole)) {
+                WebLog.detail("AUTH", "Роль «" + roleName + "» = роль администратора — доступ полный");
                 return new AuthResult(true, true, "db", roleName, null);
             }
             // право JavaSync_Web у роли оператора
-            if (roleHasFeature(con, rolesDataTable, roleId, feature)) {
+            boolean feat = roleHasFeature(con, rolesDataTable, roleId, feature);
+            WebLog.detail("AUTH", "Право " + feature + " в «" + rolesDataTable + "» (Status=1): "
+                    + (feat ? "есть" : "нет"));
+            if (feat) {
                 return new AuthResult(true, false, "db",
                         roleName != null ? roleName : String.valueOf(roleId), null);
             }
@@ -358,6 +472,28 @@ public class WebAuth {
         } finally {
             closeQuietly(con);
         }
+    }
+
+    /** Тип хранимого пароля для лога (значение не логируется). */
+    static String storedType(String stored) {
+        if (stored == null) {
+            return "NULL";
+        }
+        String s = stored.trim();
+        if (s.length() == 0) {
+            return "пусто";
+        }
+        String h = s.toLowerCase();
+        if (h.length() == 32 && isHex(h)) {
+            return "hex MD5";
+        }
+        if (h.length() == 40 && isHex(h)) {
+            return "hex SHA-1";
+        }
+        if (h.length() == 64 && isHex(h)) {
+            return "hex SHA-256";
+        }
+        return "открытым текстом (" + s.length() + " символов)";
     }
 
     /** Колонки таблицы в текущей схеме (пустой список = таблицы нет). */
@@ -631,16 +767,28 @@ public class WebAuth {
         if (s.length() == 0) {
             return false;
         }
-        if (constantTimeEquals(s.getBytes(), given.getBytes())) {
+        // сравнение в UTF-8 явно: платформенный charset (на Windows Cp1251)
+        // дал бы разные байты для кириллических паролей
+        byte[] givenBytes = bytesUtf8(given);
+        if (constantTimeEquals(bytesUtf8(s), givenBytes)) {
             return true;
         }
         String h = s.toLowerCase();
         if ((h.length() == 32 || h.length() == 40 || h.length() == 64) && isHex(h)) {
             String algo = h.length() == 32 ? "MD5" : (h.length() == 40 ? "SHA-1" : "SHA-256");
             String digest = hexDigest(algo, given);
-            return digest != null && constantTimeEquals(h.getBytes(), digest.getBytes());
+            return digest != null && constantTimeEquals(bytesUtf8(h), bytesUtf8(digest));
         }
         return false;
+    }
+
+    /** Байты строки в UTF-8 (UTF-8 есть в любой JVM). */
+    private static byte[] bytesUtf8(String s) {
+        try {
+            return s.getBytes("UTF-8");
+        } catch (java.io.UnsupportedEncodingException ex) {
+            return s.getBytes();
+        }
     }
 
     private static boolean isHex(String s) {
@@ -713,7 +861,8 @@ public class WebAuth {
     private static volatile DriverHandle DRIVER;
     private static volatile boolean driverSearched = false;
 
-    /** Ищет com.mysql.jdbc.Driver в classpath и в lib/MySQL/*.jar. */
+    /** Ищет com.mysql.jdbc.Driver в classpath и в lib/MySQL/*.jar (рядом с
+     *  рабочим каталогом и рядом с jar программы). */
     static DriverHandle mysqlDriver() {
         DriverHandle d = DRIVER;
         if (d != null) {
@@ -724,6 +873,7 @@ public class WebAuth {
                 return DRIVER;
             }
             if (driverSearched) {
+                WebLog.detail("AUTH", "Драйвер MySQL ранее не найден — повторный поиск пропущен");
                 return null;
             }
             driverSearched = true;
@@ -732,20 +882,40 @@ public class WebAuth {
                 Class c = Class.forName("com.mysql.jdbc.Driver");
                 c.newInstance();
                 DRIVER = new ClasspathDriver();
+                WebLog.detail("AUTH", "Драйвер MySQL найден в classpath");
                 return DRIVER;
             } catch (Throwable ignore) {
                 // нет в classpath
             }
-            // 2) lib/MySQL/*.jar рядом с рабочим каталогом
-            try {
-                File dir = new File("lib/MySQL");
-                File[] jars = dir.isDirectory()
-                        ? dir.listFiles() : new File[0];
-                List urls = new ArrayList();
-                for (int i = 0; i < jars.length; i++) {
-                    if (jars[i].isFile() && jars[i].getName().toLowerCase().endsWith(".jar")) {
-                        urls.add(jars[i].toURI().toURL());
+            // 2) lib/MySQL рядом с рабочим каталогом и рядом с jar программы:
+            // Start.bat может запускаться с любым рабочим каталогом
+            List dirs = new ArrayList();
+            dirs.add(new File("lib/MySQL"));
+            File jarBase = jarLocation();
+            if (jarBase != null) {
+                File base = jarBase.isDirectory() ? jarBase : jarBase.getParentFile();
+                if (base != null) {
+                    dirs.add(new File(base, "lib/MySQL"));
+                    File parent = base.getParentFile();
+                    if (parent != null) {
+                        dirs.add(new File(parent, "lib/MySQL"));
                     }
+                }
+            }
+            try {
+                List urls = new ArrayList();
+                for (int i = 0; i < dirs.size(); i++) {
+                    File dir = (File) dirs.get(i);
+                    File[] jars = dir.isDirectory() ? dir.listFiles() : new File[0];
+                    int found = 0;
+                    for (int j = 0; j < jars.length; j++) {
+                        if (jars[j].isFile() && jars[j].getName().toLowerCase().endsWith(".jar")) {
+                            urls.add(jars[j].toURI().toURL());
+                            found++;
+                        }
+                    }
+                    WebLog.detail("AUTH", "Поиск драйвера MySQL в " + dir.getAbsolutePath()
+                            + ": " + (found > 0 ? found + " jar" : "нет jar"));
                 }
                 if (!urls.isEmpty()) {
                     URL[] u = (URL[]) urls.toArray(new URL[urls.size()]);
@@ -753,11 +923,24 @@ public class WebAuth {
                     Class c = Class.forName("com.mysql.jdbc.Driver", true, loader);
                     java.sql.Driver drv = (java.sql.Driver) c.newInstance();
                     DRIVER = new LoaderDriver(drv, loader);
+                    WebLog.detail("AUTH", "Драйвер MySQL загружен из lib/MySQL");
                     return DRIVER;
                 }
             } catch (Throwable ex) {
+                WebLog.detail("ERROR", "WebAuth: ошибка загрузки драйвера MySQL: " + ex);
                 WebServer.STATUS.log("SERVER", "WebAuth: ошибка загрузки драйвера MySQL: " + ex);
             }
+            WebLog.detail("AUTH", "Драйвер MySQL не найден нигде — вход по БД невозможен");
+            return null;
+        }
+    }
+
+    /** Каталог/файл, откуда загружен класс WebAuth (каталог классов или jar). */
+    private static File jarLocation() {
+        try {
+            java.net.URI uri = WebAuth.class.getProtectionDomain().getCodeSource().getLocation().toURI();
+            return new File(uri);
+        } catch (Throwable ignore) {
             return null;
         }
     }

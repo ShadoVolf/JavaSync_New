@@ -201,15 +201,54 @@ public class WebSmokeTest {
         String settingsAfter = get(base + "/settings?restart=fail", cookie);
         check(settingsAfter.contains("Перезапуск не удался"), "settings shows restart failure");
 
-        // 25. Ограничение перебора: не более 8 попыток входа в минуту с одного IP
-        // (до этого зафиксировано 3 попытки: admin, неверный пароль, operator)
+        // 25. Вход кириллическим логином «Прокофьев Д.В.» через реальный POST:
+        // в локальном режиме вход отклоняется (это не локальный пользователь),
+        // но важно, что запрос разбирается без ошибок и логин приходит в консоль
+        Map<String, String> cyr = new LinkedHashMap<String, String>();
+        cyr.put("username", "Прокофьев Д.В.");
+        cyr.put("password", "admin");
+        cyr.put("next", "/");
+        // захватываем консоль на время POST — подробный лог печатается в System.out
+        java.io.PrintStream oldOut = System.out;
+        java.io.ByteArrayOutputStream cap = new java.io.ByteArrayOutputStream();
+        System.setOut(new java.io.PrintStream(cap, true, "UTF-8"));
+        String[] cyrResp;
+        try {
+            cyrResp = postFormLocation(base + "/login", cyr, null);
+        } finally {
+            System.out.flush();
+            System.setOut(oldOut);
+        }
+        System.out.println("cyrillic login: " + cyrResp[0] + " -> " + cyrResp[1]);
+        check("302".equals(cyrResp[0]) && cyrResp[1].contains("/login?error="),
+                "cyrillic login denied cleanly (local mode, no crash)");
+        String consoleLog = cap.toString("UTF-8");
+        // ждём, пока сервер допишет лог (обработчик уже завершён, но на всякий случай)
+        for (int i = 0; i < 20 && consoleLog.indexOf("\\u041F") < 0; i++) {
+            Thread.sleep(100);
+            consoleLog = cap.toString("UTF-8");
+        }
+        // логин должен дойти до проверки в исходном виде (U+041F = «П»)
+        check(consoleLog.indexOf("\\u041F\\u0440\\u043E\\u043A\\u043E\\u0444\\u044C\\u0435\\u0432") >= 0,
+                "console log shows cyrillic login as code points");
+        check(consoleLog.indexOf("POST-тело") >= 0
+                        && consoleLog.indexOf("password=***") >= 0,
+                "console log shows raw body with masked password");
+        check(consoleLog.indexOf("Вход отклонён") >= 0,
+                "console log shows deny decision");
+        check(consoleLog.indexOf("password=admin") < 0,
+                "console log does not leak password value");
+
+        // 26. Ограничение перебора: не более 8 попыток входа в минуту с одного IP
+        // (до этого зафиксировано 4 попытки: admin, неверный пароль, operator,
+        // кириллический логин)
         Map<String, String> badL = new LinkedHashMap<String, String>();
         badL.put("username", "admin");
         badL.put("password", "WRONG");
         badL.put("next", "/");
         String[] lastResp = null;
-        for (int i = 0; i < 6; i++) {
-            lastResp = postFormLocation(base + "/login", badL, null); // попытки 4..9
+        for (int i = 0; i < 5; i++) {
+            lastResp = postFormLocation(base + "/login", badL, null); // попытки 5..9
         }
         System.out.println("rate limit last: " + lastResp[0] + " -> " + lastResp[1]);
         String decodedLoc = java.net.URLDecoder.decode(lastResp[1], "UTF-8");

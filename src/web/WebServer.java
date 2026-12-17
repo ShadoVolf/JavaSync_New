@@ -70,6 +70,9 @@ public class WebServer {
         } catch (Exception ex) {
             System.err.println("[WebServer] bad WebPort, using default " + DEFAULT_PORT);
         }
+        // Подробный лог в консоль (запрос входа, шаги проверки пароля) —
+        // отключается ключом WebLogVerbose:0 в Sync.config
+        WebLog.setVerbose(!"0".equals(String.valueOf(conf.get("WebLogVerbose")).trim()));
         try {
             com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress(port), 0);
             server.createContext("/", new WebRoutes.RootHandler());
@@ -86,6 +89,13 @@ public class WebServer {
             System.out.println("[WebServer] started on port " + port + " (http://" + utyl.getIPLocal() + ":" + port + "/)");
             WebServer.STATUS.log("SERVER", "Вход в web-интерфейс: " + WebAuth.modeTitle()
                     + (WebAuth.dbConfigured() ? " (" + authSummary() + ")" : ""));
+            // Режим авторизации и драйвер MySQL — сразу видно в консоли,
+            // чтобы «неправильный логин» диагностировался без догадок
+            WebLog.detail("AUTH", "Режим авторизации: " + (WebAuth.dbConfigured()
+                    ? "MySQL, " + authSummary() + ", драйвер: "
+                        + (WebAuth.mysqlDriver() != null ? "найден" : "НЕ НАЙДЕН (lib/MySQL)")
+                    : "локальные пользователи admin/operator (MySQL не настроена)")
+                    + ", подробный лог: " + (WebLog.isVerbose() ? "включён" : "выключён"));
         } catch (IOException ex) {
             System.err.println("[WebServer] start failed on port " + port + ": " + ex);
         }
@@ -121,17 +131,18 @@ public class WebServer {
         return s.length() > 0 ? "Установка № " + s : "Серийный номер установки не задан";
     }
 
-    /** Краткое описание настроенной БД авторизации (для журнала). */
+    /** Краткое описание настроенной БД авторизации (для журнала и консоли). */
     static String authSummary() {
         LinkedHashMap conf = OptionsSync.getConfig();
         if (conf == null) {
             return "";
         }
-        String host = conf.get(WebAuth.CFG_HOST) == null ? "" : String.valueOf(conf.get(WebAuth.CFG_HOST));
+        String host = WebAuth.authHost(conf);
+        String src = WebAuth.authHostSource(conf);
         String db = conf.get(WebAuth.CFG_DATABASE) == null ? "" : String.valueOf(conf.get(WebAuth.CFG_DATABASE));
         String table = conf.get(WebAuth.CFG_USERS_TABLE) == null
                 ? WebAuth.DEFAULT_USERS_TABLE : String.valueOf(conf.get(WebAuth.CFG_USERS_TABLE));
-        return host + "/" + db + ", таблица «" + table + "»";
+        return host + "/" + db + " (хост из " + src + "), таблица «" + table + "»";
     }
 
     /** Ссылка на запущенный сервер (для остановки). */
@@ -155,7 +166,22 @@ public class WebServer {
             bos.write(buf, 0, n);
         }
         String body = new String(bos.toByteArray(), "UTF-8");
-        if (body.length() > 0) {
+        //Подробный лог запроса: тело в том виде, как его прислал браузер
+        //(значение пароля скрыто), — видно реальное %XX-кодирование логина
+        WebLog.detail("HTTP", "POST-тело (" + bos.size() + " байт): "
+                + WebLog.dump(maskFormPassword(body)));
+        return parseForm(body);
+    }
+
+    /**
+     * Разбор тела application/x-www-form-urlencoded: %XX и «+» декодируются
+     * как UTF-8 (кириллический логин «Прокофьев Д.В.» приходит от браузера
+     * в виде username=%D0%9F%D1%80...%D0%92). Выделено в чистую функцию
+     * для юнит-тестов.
+     */
+    static Map<String, String> parseForm(String body) {
+        Map<String, String> map = new LinkedHashMap<String, String>();
+        if (body != null && body.length() > 0) {
             String[] pairs = body.split("&");
             for (int i = 0; i < pairs.length; i++) {
                 int eq = pairs[i].indexOf('=');
@@ -170,6 +196,21 @@ public class WebServer {
             }
         }
         return map;
+    }
+
+    /** Скрывает значение параметра password в теле формы для лога. */
+    static String maskFormPassword(String body) {
+        if (body == null) {
+            return null;
+        }
+        int i = body.indexOf("password=");
+        if (i < 0) {
+            return body;
+        }
+        String head = body.substring(0, i + "password=".length());
+        String tail = body.substring(i + "password=".length());
+        int amp = tail.indexOf('&');
+        return head + "***" + (amp >= 0 ? tail.substring(amp) : "");
     }
 
     /** Экранирование HTML. */
