@@ -1,5 +1,14 @@
 package web;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -11,6 +20,13 @@ import java.util.Map;
 /**
  * Живое состояние клиента синхронизации для web-интерфейса (Java 17).
  * Обновляется из циклов SyncFiles через mark*().
+ *
+ * Журнал без потерь: каждое событие, кроме кольцевого буфера в памяти
+ * (макс. 500), дозаписывается в локальный файл web_journal.log в рабочем
+ * каталоге — переживает перезапуск процесса. При недоступности диска
+ * событие остаётся хотя бы в памяти. В отличие от почтового лога TCH2200
+ * (событие теряется при ошибке SMTP, например 535 5.7.8), локальная
+ * дозапись не зависит от внешних сервисов.
  *
  * @author dima
  */
@@ -44,7 +60,16 @@ public final class WebStatus {
     /** Кольцевой журнал событий (макс. 500). */
     private final List<StatusEntry> log = Collections.synchronizedList(new ArrayList<>());
 
+    /** Имя файла журнала (каждое событие, дозапись; переживает рестарт). */
+    public static final String JOURNAL_FILE = "web_journal.log";
+    /** Сколько последних строк файла показывать на странице журнала. */
+    private static final int FILE_TAIL = 200;
+
+    /** Последние записи файла журнала, загруженные при старте. */
+    private final List<StatusEntry> fileTail = Collections.synchronizedList(new ArrayList<>());
+
     public WebStatus() {
+        loadFileTail();
     }
 
     public void markCycleStart() {
@@ -70,11 +95,88 @@ public final class WebStatus {
     }
 
     public void log(String level, String message) {
+        StatusEntry e = new StatusEntry(level, message, System.currentTimeMillis());
         synchronized (log) {
             if (log.size() >= 500) {
                 log.subList(0, log.size() - 500).clear();
             }
-            log.add(new StatusEntry(level, message, System.currentTimeMillis()));
+            log.add(e);
+        }
+        appendToFile(e);
+    }
+
+    /** Дозапись события в web_journal.log (сбой записи не бросается). */
+    private static void appendToFile(StatusEntry e) {
+        PrintWriter out = null;
+        try {
+            out = new PrintWriter(new OutputStreamWriter(
+                    new FileOutputStream(JOURNAL_FILE, true), StandardCharsets.UTF_8));
+            out.println(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(e.at()))
+                    + " " + e.level() + " " + e.message().replace('\n', ' '));
+            out.flush();
+        } catch (Exception ignore) {
+            // диск недоступен: событие остаётся в кольцевом буфере
+        } finally {
+            if (out != null) {
+                out.close();
+            }
+        }
+    }
+
+    /**
+     * Читает последние FILE_TAIL строк web_journal.log в fileTail — события
+     * прошлого запуска видны на странице журнала сразу после старта.
+     */
+    private void loadFileTail() {
+        try {
+            File f = new File(JOURNAL_FILE);
+            if (!f.isFile()) {
+                return;
+            }
+            List<String> lines = new ArrayList<>();
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String s;
+                while ((s = r.readLine()) != null) {
+                    if (!s.isBlank()) {
+                        lines.add(s);
+                    }
+                }
+            }
+            SimpleDateFormat p = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+            synchronized (fileTail) {
+                fileTail.clear();
+                for (int i = Math.max(0, lines.size() - FILE_TAIL); i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    // формат: yyyy-MM-dd HH:mm:ss LEVEL message
+                    StatusEntry parsed = parseLine(p, line);
+                    if (parsed != null) {
+                        fileTail.add(parsed);
+                    }
+                    if (fileTail.size() >= FILE_TAIL) {
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+            // нет файла — пустой хвост
+        }
+    }
+
+    /** Разбор строки файла: "yyyy-MM-dd HH:mm:ss LEVEL сообщение". */
+    private static StatusEntry parseLine(SimpleDateFormat p, String line) {
+        try {
+            if (line.length() < 21) {
+                return null;
+            }
+            Date d = p.parse(line.substring(0, 19));
+            String rest = line.substring(20).trim();
+            int sp = rest.indexOf(' ');
+            String level = sp < 0 ? rest : rest.substring(0, sp);
+            String msg = sp < 0 ? "" : rest.substring(sp + 1).trim();
+            return new StatusEntry(level, msg, d.getTime());
+        } catch (ParseException ex) {
+            return null;
         }
     }
 
@@ -146,9 +248,17 @@ public final class WebStatus {
 
     public List<StatusEntry> logCopy(String level, String text, int limit) {
         List<StatusEntry> out = new ArrayList<>();
+        // хвост файла прошлого запуска + текущий буфер, от новых к старым
+        List<StatusEntry> tail;
+        synchronized (fileTail) {
+            tail = new ArrayList<>(fileTail);
+        }
         List<StatusEntry> all = logCopy();
-        for (int i = all.size() - 1; i >= 0 && out.size() < limit; i--) {
-            StatusEntry e = all.get(i);
+        List<StatusEntry> merged = new ArrayList<>(tail.size() + all.size());
+        merged.addAll(tail);
+        merged.addAll(all);
+        for (int i = merged.size() - 1; i >= 0 && out.size() < limit; i--) {
+            StatusEntry e = merged.get(i);
             if (level != null && !level.isBlank() && !e.level().equalsIgnoreCase(level)) {
                 continue;
             }
