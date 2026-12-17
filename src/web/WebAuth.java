@@ -22,6 +22,12 @@ import java.util.Map;
  *     WebAuthCheck (/Main/WebAuthCheck), все таблицы читает сервер
  *     («пользователи», users_roles_id, users_roles_data). Прямое соединение
  *     с MySQL у клиента больше не выполняется и не настраивается.
+ *     Сервер выбирается как в утилите соединения (Connection.TestServers):
+ *     сначала первый сервер из Sync.config (Application_Server_Main) —
+ *     соединение + запрос списка активных серверов (/Main/ListServers) и
+ *     смена активного при необходимости; если первый не сработал — второй
+ *     (Application_Server_Reserv) и то же самое. После сбоя обращения к
+ *     WebAuthCheck выбор повторяется (текущий сервер -> список -> конфиг).
  *   * локальные пользователи — фолбэк, если сервер приложений не задан,
  *     выключен или недоступен: пара логин/пароль из Sync.config
  *     (WebLocalLogin/WebLocalPassword, по умолчанию admin/admin) плюс
@@ -46,9 +52,12 @@ public class WebAuth {
     public static final String CFG_SERVER_HOST = "WebAuthServerHost";
     public static final String CFG_SERVER_PORT = "WebAuthServerPort";
     public static final String CFG_SERVER_PATH = "WebAuthServerPath";
-    /** Хост/порт сервера по умолчанию — общий сервер приложений из Sync.config. */
+    /** Первый сервер приложений из Sync.config (ключи утилиты соединения). */
     public static final String FALLBACK_SERVER_HOST = "Application_Server_Main";
     public static final String FALLBACK_SERVER_PORT = "Application_Server_Main_Port";
+    /** Второй (резервный) сервер приложений из Sync.config. */
+    public static final String RESERVE_SERVER_HOST = "Application_Server_Reserv";
+    public static final String RESERVE_SERVER_PORT = "Application_Server_Reserv_Port";
     public static final String DEFAULT_SERVER_PATH = "/Main/WebAuthCheck";
 
     /** Локальный вход (фолбэк): логин и пароль задаются ключами Sync.config,
@@ -200,8 +209,11 @@ public class WebAuth {
             return CFG_VIA_SERVER + ":0 — проверка через сервер приложений выключена";
         }
         if (serverHost(conf).length() == 0) {
-            return "в Sync.config не задан сервер приложений ("
-                    + CFG_SERVER_HOST + " или " + FALLBACK_SERVER_HOST + ")";
+            if (conf.get(FALLBACK_SERVER_HOST) == null) {
+                return "в Sync.config не заданы серверы приложений (" + FALLBACK_SERVER_HOST + ")";
+            }
+            return "серверы приложений из Sync.config не ответили ("
+                    + FALLBACK_SERVER_HOST + " и " + RESERVE_SERVER_HOST + ")";
         }
         return "";
     }
@@ -224,10 +236,117 @@ public class WebAuth {
         return !"0".equals(str(conf.get(CFG_VIA_SERVER), "1").trim());
     }
 
+    /** Время последнего выбора активного сервера (мс), 0 — выбрать принудительно. */
+    private static volatile long lastResolveMs = 0;
+    /** Не чаще стольких миллисекунд повторяется выбор сервера без сбоя. */
+    private static final long RESOLVE_INTERVAL_MS = 60000L;
+    /** Итог последнего выбора: true — оба сервера из Sync.config не ответили. */
+    private static volatile boolean resolveFailed = false;
+
     /**
-     * Хост сервера авторизации: WebAuthServerHost, при отсутствии — активный
-     * сервер приложений клиента (OptionsSync.getServer()), при отсутствии —
-     * общий Application_Server_Main из Sync.config.
+     * Выбирает активный сервер приложений по алгоритму утилиты соединения
+     * (Connection.TestServers): если активный сервер ещё не определён —
+     * первый сервер из Sync.config (Application_Server_Main) -> соединение
+     * и запрос списка активных серверов (/Main/ListServers) -> смена
+     * активного при необходимости; не сработал — второй
+     * (Application_Server_Reserv) и то же самое. Если активный сервер уже
+     * определён (web или клиент синхронизации выбрали его раньше) —
+     * перепроверка текущего, затем списка серверов, затем конфига
+     * (не чаще раза в RESOLVE_INTERVAL_MS; для немедленной перепроверки
+     * после сбоя caller сбрасывает lastResolveMs).
+     *
+     * @param conf конфигурация Sync.config
+     */
+    static void resolveAppServer(LinkedHashMap conf) {
+        if (conf == null || conf.get(FALLBACK_SERVER_HOST) == null
+                || conf.get(FALLBACK_SERVER_PORT) == null) {
+            resolveFailed = true;
+            return; // серверы приложений в конфиге не описаны полностью
+        }
+        long now = System.currentTimeMillis();
+        if (OptionsSync.getServer() != null && now - lastResolveMs < RESOLVE_INTERVAL_MS) {
+            return; // недавно уже перепроверяли
+        }
+        lastResolveMs = now;
+        // TestServers читает Application_Server_Main_Port как число —
+        // не вызываем её с некорректным значением
+        String mainPort = String.valueOf(conf.get(FALLBACK_SERVER_PORT)).trim();
+        if (!mainPort.matches("[0-9]+")) {
+            resolveFailed = true;
+            WebLog.detail("AUTH", "Ключ " + FALLBACK_SERVER_PORT + " = "
+                    + WebLog.dump(mainPort) + " не является числом — выбор сервера пропущен");
+            return;
+        }
+        boolean error;
+        if (OptionsSync.getServer() != null) {
+            // активный уже выбран — перепроверяем его, затем список, затем конфиг
+            error = runTestServers();
+        } else {
+            String first = String.valueOf(conf.get(FALLBACK_SERVER_HOST));
+            String second = conf.get(RESERVE_SERVER_HOST) == null
+                    ? "(не задан)" : String.valueOf(conf.get(RESERVE_SERVER_HOST));
+            WebLog.detail("AUTH", "Активный сервер не определён — выбор по алгоритму"
+                    + " утилиты соединения: сначала " + first + ":"
+                    + str(conf.get(FALLBACK_SERVER_PORT), "8080")
+                    + ", при неудаче — " + second);
+            error = runTestServers(conf);
+        }
+        HashMap srv = OptionsSync.getServer();
+        resolveFailed = error || srv == null;
+        if (resolveFailed) {
+            WebLog.detail("AUTH", "Серверы приложений из Sync.config не ответили"
+                    + " (первый и второй) — вход через сервер временно недоступен");
+        } else {
+            WebLog.detail("AUTH", "Активный сервер приложений: "
+                    + srv.get("IP") + ":" + srv.get("Port"));
+        }
+    }
+
+    /** Сброс состояния выбора сервера (для тестов). */
+    static void resetResolveState() {
+        lastResolveMs = 0;
+        resolveFailed = false;
+    }
+
+    /** Connection.TestServers() без аргументов: перепроверка текущего сервера,
+     *  затем списка, затем конфига. Любое исключение — отказ, не падаем. */
+    private static boolean runTestServers() {
+        try {
+            return javasync2.Connection.TestServers();
+        } catch (Throwable ex) {
+            WebLog.detail("ERROR", "Проверка серверов приложений не удалась: " + ex);
+            return true;
+        }
+    }
+
+    /** Connection.TestServers(config): первый сервер из конфига -> соединение и
+     *  запрос списка активных серверов -> смена активного при необходимости;
+     *  не сработал — второй сервер и то же самое. Если в конфиге нет второго
+     *  сервера, он подставляется равным первому (утилита читает ключи без
+     *  проверок). Любое исключение — отказ, не падаем. */
+    private static boolean runTestServers(LinkedHashMap conf) {
+        try {
+            LinkedHashMap safe = new LinkedHashMap(conf);
+            if (safe.get(RESERVE_SERVER_HOST) == null) {
+                safe.put(RESERVE_SERVER_HOST, safe.get(FALLBACK_SERVER_HOST));
+                safe.put(RESERVE_SERVER_PORT, safe.get(FALLBACK_SERVER_PORT));
+            }
+            if (safe.get(RESERVE_SERVER_PORT) == null) {
+                safe.put(RESERVE_SERVER_PORT, safe.get(FALLBACK_SERVER_PORT));
+            }
+            return javasync2.Connection.TestServers(safe);
+        } catch (Throwable ex) {
+            WebLog.detail("ERROR", "Проверка серверов приложений не удалась: " + ex);
+            return true;
+        }
+    }
+
+    /**
+     * Хост сервера авторизации: явный WebAuthServerHost, при отсутствии —
+     * активный сервер приложений (OptionsSync.getServer()); если активный
+     * не определён — выбор по алгоритму утилиты соединения (первый сервер
+     * из Sync.config -> список активных -> второй сервер). Пустая строка —
+     * серверов нет или оба не ответили.
      */
     static String serverHost(LinkedHashMap conf) {
         if (conf != null) {
@@ -237,14 +356,13 @@ public class WebAuth {
             }
         }
         HashMap srv = OptionsSync.getServer();
+        if (srv == null || srv.get("IP") == null
+                || String.valueOf(srv.get("IP")).trim().length() == 0) {
+            resolveAppServer(conf);
+            srv = OptionsSync.getServer();
+        }
         if (srv != null && srv.get("IP") != null) {
             String h = String.valueOf(srv.get("IP")).trim();
-            if (h.length() > 0) {
-                return h;
-            }
-        }
-        if (conf != null) {
-            String h = str(conf.get(FALLBACK_SERVER_HOST), "").trim();
             if (h.length() > 0) {
                 return h;
             }
@@ -252,8 +370,8 @@ public class WebAuth {
         return "";
     }
 
-    /** Порт сервера авторизации: WebAuthServerPort, активный сервер,
-     *  Application_Server_Main_Port, по умолчанию 8080. */
+    /** Порт сервера авторизации: WebAuthServerPort, порт активного сервера,
+     *  по умолчанию 8080. */
     static int serverPort(LinkedHashMap conf) {
         String p = null;
         if (conf != null) {
@@ -262,11 +380,6 @@ public class WebAuth {
         if (p == null || p.length() == 0 || !p.matches("[0-9]+")) {
             HashMap srv = OptionsSync.getServer();
             p = srv != null && srv.get("Port") != null ? String.valueOf(srv.get("Port")).trim() : "";
-        }
-        if (p == null || p.length() == 0 || !p.matches("[0-9]+")) {
-            if (conf != null) {
-                p = str(conf.get(FALLBACK_SERVER_PORT), "").trim();
-            }
         }
         if (p != null && p.matches("[0-9]+")) {
             return Integer.parseInt(p);
@@ -316,17 +429,53 @@ public class WebAuth {
      * Авторизация через сервер приложений: POST user/password/serial на
      * WebAuthCheck, ответ «ключ=значение&…» -> AuthResult. null — транспортная
      * ошибка или result=error (тогда вход продолжается по локальным).
+     *
+     * После транспортной ошибки активный сервер перепроверяется по алгоритму
+     * утилиты соединения (текущий -> список -> второй из конфига), и если
+     * активный сменился — попытка повторяется на новом сервере.
      */
     static AuthResult authViaServer(String normUser, String pass) {
         LinkedHashMap conf = OptionsSync.getConfig();
         String host = serverHost(conf);
         if (host.length() == 0) {
-            WebLog.detail("AUTH", "Сервер авторизации не задан (" + CFG_SERVER_HOST + "/"
-                    + FALLBACK_SERVER_HOST + ") — проверка через сервер пропущена");
+            WebLog.detail("AUTH", "Сервер авторизации не определён ("
+                    + CFG_SERVER_HOST + " / серверы приложений из Sync.config)"
+                    + " — проверка через сервер пропущена");
             return null;
         }
         int port = serverPort(conf);
         String path = serverPath(conf);
+        AuthResult first = postWebAuthCheck(host, port, path, normUser, pass);
+        if (first != null) {
+            return first; // ok/deny от сервера — переключать ничего не нужно
+        }
+        // транспортная ошибка (postWebAuthCheck вернула null и записала причину) —
+        // выбираем сервер заново: текущий -> список -> второй из конфига
+        lastResolveMs = 0;
+        resolveAppServer(conf);
+        HashMap srv = OptionsSync.getServer();
+        if (srv == null || srv.get("IP") == null) {
+            return null; // оба сервера не ответили — причина уже в serverFailReason
+        }
+        String newHost = String.valueOf(srv.get("IP")).trim();
+        int newPort;
+        try {
+            newPort = Integer.parseInt(String.valueOf(srv.get("Port")).trim());
+        } catch (Exception ex) {
+            return null;
+        }
+        if (newHost.equals(host) && newPort == port) {
+            return null; // активный не сменился — повторять на том же адресе смысла нет
+        }
+        WebLog.detail("AUTH", "Повтор проверки через сервер на активном "
+                + newHost + ":" + newPort);
+        return postWebAuthCheck(newHost, newPort, path, normUser, pass);
+    }
+
+    /** Одна попытка POST на WebAuthCheck. null — транспортная ошибка или
+     *  result=error (причина пишется в serverFailReason и консоль). */
+    private static AuthResult postWebAuthCheck(String host, int port, String path,
+            String normUser, String pass) {
         String serial = WebServer.STATUS.serial == null ? "" : WebServer.STATUS.serial;
         WebLog.detail("AUTH", "Проверка через сервер: http://" + host + ":" + port + path
                 + ", логин=" + WebLog.dump(normUser) + ", пароль: символов " + pass.length());
@@ -489,8 +638,11 @@ public class WebAuth {
             return CFG_VIA_SERVER + ":0 — проверка через сервер приложений выключена";
         }
         if (serverHost(conf).length() == 0) {
-            return "в Sync.config не задан сервер приложений ("
-                    + CFG_SERVER_HOST + " или " + FALLBACK_SERVER_HOST + ")";
+            if (conf.get(FALLBACK_SERVER_HOST) == null) {
+                return "в Sync.config не заданы серверы приложений (" + FALLBACK_SERVER_HOST + ")";
+            }
+            return "серверы приложений из Sync.config не ответили ("
+                    + FALLBACK_SERVER_HOST + " и " + RESERVE_SERVER_HOST + ")";
         }
         String fail = serverFailReason == null ? "" : serverFailReason;
         return "сервер приложений недоступен"

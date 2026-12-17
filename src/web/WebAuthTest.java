@@ -121,8 +121,8 @@ public class WebAuthTest {
                 "missingAuthKeys reports WebAuthViaServer:0");
         cfgOff.remove(WebAuth.CFG_VIA_SERVER);
         check(WebAuth.viaServerEnabled(), "viaServer enabled by default (empty config)");
-        check(WebAuth.missingAuthKeys().indexOf("не задан сервер приложений") > 0,
-                "missingAuthKeys reports missing server host");
+        check(WebAuth.missingAuthKeys().indexOf("не заданы серверы приложений") >= 0,
+                "missingAuthKeys reports missing server keys");
 
         // --- ключи прямого подключения к MySQL игнорируются ---
         java.util.LinkedHashMap cfgLegacy = new java.util.LinkedHashMap();
@@ -141,39 +141,98 @@ public class WebAuthTest {
                 "legacy MySQL keys ignored, local login still works");
         javasync2.OptionsSync.setConfig(new java.util.LinkedHashMap());
 
-        // --- хост/порт сервера: явные ключи, активный сервер, Application_Server_Main ---
+        // --- выбор сервера по алгоритму утилиты соединения (Connection.TestServers) ---
         java.util.LinkedHashMap cfgSrv = new java.util.LinkedHashMap();
         cfgSrv.put("WebLogVerbose", "1");
         javasync2.OptionsSync.setConfig(cfgSrv);
         javasync2.OptionsSync.setServer(null);
+        WebAuth.resetResolveState();
         check(WebAuth.serverHost(cfgSrv).length() == 0,
                 "serverHost empty without any keys -> server step skipped");
-        cfgSrv.put(WebAuth.FALLBACK_SERVER_HOST, "10.0.0.10");
-        cfgSrv.put(WebAuth.FALLBACK_SERVER_PORT, "8081");
-        check("10.0.0.10".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 8081,
-                "serverHost/Port from Application_Server_Main fallback");
+
+        // оба сервера из Sync.config недоступны (закрытые порты на 127.0.0.1,
+        // соединение отклоняется мгновенно)
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_HOST, "127.0.0.1");
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_PORT, "1");
+        cfgSrv.put(WebAuth.RESERVE_SERVER_HOST, "127.0.0.1");
+        cfgSrv.put(WebAuth.RESERVE_SERVER_PORT, "2");
+        WebAuth.resetResolveState();
+        check(WebAuth.serverHost(cfgSrv).length() == 0,
+                "serverHost empty when both configured servers are dead");
+        check(WebAuth.missingAuthKeys().indexOf("не ответили") >= 0,
+                "missingAuthKeys reports both servers unreachable");
+        WebAuth.AuthResult deadSrv = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.4.1.1");
+        check(!deadSrv.ok && deadSrv.error.indexOf("не ответили") > 0,
+                "deny names unreachable servers as reason");
+        cfgSrv.remove(WebAuth.RESERVE_SERVER_HOST);
+        cfgSrv.remove(WebAuth.RESERVE_SERVER_PORT);
+        cfgSrv.remove(WebAuth.FALLBACK_SERVER_HOST);
+        cfgSrv.remove(WebAuth.FALLBACK_SERVER_PORT);
+
+        // явные WebAuthServerHost/WebAuthServerPort перекрывают выбор
         cfgSrv.put(WebAuth.CFG_SERVER_HOST, "172.16.0.5");
         cfgSrv.put(WebAuth.CFG_SERVER_PORT, "18080");
         check("172.16.0.5".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 18080,
                 "explicit WebAuthServerHost/Port wins");
-        java.util.HashMap active = new java.util.HashMap();
-        active.put("IP", "192.168.1.1");
-        active.put("Port", "9090");
         cfgSrv.remove(WebAuth.CFG_SERVER_HOST);
         cfgSrv.remove(WebAuth.CFG_SERVER_PORT);
+        // активный сервер приложения (выбранный клиентом синхронизации)
+        java.util.HashMap active = new java.util.HashMap();
+        active.put("ID", "3");
+        active.put("IP", "192.168.1.1");
+        active.put("Port", "9090");
+        active.put("Online", "1");
+        active.put("Active", "1");
+        active.put("AccessTime", "1000");
         javasync2.OptionsSync.setServer(active);
         check("192.168.1.1".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 9090,
                 "serverHost/Port from active app server");
         javasync2.OptionsSync.setServer(null);
-        cfgSrv.remove(WebAuth.FALLBACK_SERVER_HOST);
-        cfgSrv.remove(WebAuth.FALLBACK_SERVER_PORT);
+        cfgSrv.remove(WebAuth.CFG_SERVER_HOST);
+        cfgSrv.remove(WebAuth.CFG_SERVER_PORT);
 
-        // mock-сервер: имитирует WebAuthCheck (тот же формат ответа «ключ=значение&…»)
+        // mock-сервер: /Main/ListServers и /Main/Test отвечают java-сериализацией
+        // (как одноимённые сервлеты проекта Main), /Main/WebAuthCheck — формой
+        // «ключ=значение&…»
+        final int[] mockPort = new int[1];
         com.sun.net.httpserver.HttpServer mock = com.sun.net.httpserver.HttpServer.create(
                 new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         final boolean[] gotBody = new boolean[1];
-        mock.createContext("/Main/WebAuthCheck", new com.sun.net.httpserver.HttpHandler() {
+        mock.createContext("/", new com.sun.net.httpserver.HttpHandler() {
             public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+                String path = t.getRequestURI().getPath();
+                if (path.endsWith("/ListServers") || path.endsWith("/TestServer")) {
+                    try {
+                        java.io.ObjectInputStream in = new java.io.ObjectInputStream(t.getRequestBody());
+                        in.readObject();
+                        in.close();
+                    } catch (ClassNotFoundException e) {
+                    }
+                    java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                    java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(buf);
+                    if (path.endsWith("/ListServers")) {
+                        java.util.ArrayList list = new java.util.ArrayList();
+                        java.util.HashMap s1 = new java.util.HashMap();
+                        s1.put("ID", "1");
+                        s1.put("IP", "127.0.0.1");
+                        s1.put("Port", String.valueOf(mockPort[0]));
+                        s1.put("Online", "1");
+                        s1.put("Active", "1");
+                        s1.put("AccessTime", "1000");
+                        list.add(s1);
+                        out.writeObject(list);
+                    } else {
+                        out.writeObject("True"); // TestServer: сервер доступен
+                    }                    out.close();
+                    byte[] data = buf.toByteArray();
+                    t.getResponseHeaders().add("Content-Type", "application/x-java-serialized-object");
+                    t.sendResponseHeaders(200, data.length);
+                    java.io.OutputStream os = t.getResponseBody();
+                    os.write(data);
+                    os.close();
+                    return;
+                }
+                // /Main/WebAuthCheck — форма входа
                 java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
                 byte[] b = new byte[4096];
                 int n;
@@ -183,7 +242,7 @@ public class WebAuthTest {
                 }
                 in.close();
                 String body = new String(buf.toByteArray(), "UTF-8");
-                Map<String, String> f = WebServer.parseForm(body);
+                java.util.Map<String, String> f = WebServer.parseForm(body);
                 gotBody[0] = "Прокофьев Д.В.".equals(f.get("user"))
                         && f.get("password") != null && f.get("password").length() > 0
                         && "76648".equals(f.get("serial"));
@@ -205,16 +264,20 @@ public class WebAuthTest {
             }
         });
         mock.start();
-        int mockPort = mock.getAddress().getPort();
-        cfgSrv.put(WebAuth.CFG_SERVER_HOST, "127.0.0.1");
-        cfgSrv.put(WebAuth.CFG_SERVER_PORT, String.valueOf(mockPort));
+        mockPort[0] = mock.getAddress().getPort();
+        // первый сервер из Sync.config — сам mock: выбор должен пройти по
+        // алгоритму утилиты соединения (ListServers -> Test -> активный)
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_HOST, "127.0.0.1");
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_PORT, String.valueOf(mockPort[0]));
         javasync2.OptionsSync.setConfig(cfgSrv);
         WebServer.STATUS.serial = "76648";
-        check("server".equals(WebAuth.currentMode()), "currentMode server when host set");
+        check("server".equals(WebAuth.currentMode()), "currentMode server after resolution");
         check(WebAuth.modeTitle().indexOf("сервер приложений") > 0, "modeTitle shows server mode");
+        check("127.0.0.1".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == mockPort[0],
+                "active server resolved via ListServers/Test (first server from config)");
         WebAuth.AuthResult via = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.9");
         check(via.ok && "server".equals(via.mode) && "Оператор".equals(via.role) && !via.admin,
-                "login via mock server ok (mode=server)");
+                "login via resolved server ok (mode=server)");
         check(gotBody[0], "mock received decoded cyrillic user, password and serial");
         WebAuth.AuthResult viad = WebAuth.login("Прокофьев Д.В.", "wrongpass", "10.9.9.9");
         check(!viad.ok && "server".equals(viad.mode)
@@ -224,13 +287,34 @@ public class WebAuthTest {
         WebAuth.AuthResult viaLocal = WebAuth.login("admin", "admin", "10.9.9.6");
         check(viaLocal.ok && "local".equals(viaLocal.mode) && viaLocal.admin,
                 "server deny for admin/admin falls back to local admin");
-        // транспортная ошибка -> откат к локальным с честной причиной
-        cfgSrv.put(WebAuth.CFG_SERVER_HOST, "127.0.0.1");
-        cfgSrv.put(WebAuth.CFG_SERVER_PORT, "1");
-        javasync2.OptionsSync.setConfig(cfgSrv);
+
+        // активный сервер умер — вход сам переключается по списку серверов
+        // и повторяет проверку на живом
+        java.util.HashMap dead = new java.util.HashMap();
+        dead.put("ID", "9");
+        dead.put("IP", "127.0.0.1");
+        dead.put("Port", "1");
+        dead.put("Online", "1");
+        dead.put("Active", "1");
+        dead.put("AccessTime", "1000");
+        javasync2.OptionsSync.setServer(dead);
+        WebAuth.AuthResult switched = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.5");
+        check(switched.ok && "server".equals(switched.mode),
+                "dead active server -> switch by server list -> retry ok");
+        check("127.0.0.1".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == mockPort[0],
+                "active server is the live one again");
+
+        // оба сервера из конфига недоступны — откат к локальным с честной причиной
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_HOST, "127.0.0.1");
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_PORT, "1");
+        cfgSrv.put(WebAuth.RESERVE_SERVER_HOST, "127.0.0.1");
+        cfgSrv.put(WebAuth.RESERVE_SERVER_PORT, "2");
+        javasync2.OptionsSync.setServer(null);
+        WebAuth.resetResolveState();
         WebAuth.AuthResult fall = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.8");
-        check(!fall.ok && fall.error.indexOf("сервер приложений недоступен") > 0,
-                "server transport error falls back to local with honest reason");
+        check(!fall.ok && fall.error.indexOf("не ответили") > 0,
+                "both servers down -> local fallback with honest reason");
+
         // выключение ключом
         cfgSrv.put(WebAuth.CFG_VIA_SERVER, "0");
         javasync2.OptionsSync.setConfig(cfgSrv);
