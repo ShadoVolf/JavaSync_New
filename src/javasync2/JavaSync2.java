@@ -270,7 +270,18 @@ public class JavaSync2 {
         SyncFiles sync = new SyncFiles(ID,ServerIP,ServerPort);
         timer.schedule(sync, 5000, Integer.valueOf(OptionsPro.get("Time").toString())*1000);
         TimingLog("Таймеры синхронизации запущены, первый поиск файлов через 5000 ms"); 
-        
+
+        //Web-интерфейс: состояние клиента для страниц Обзор/Файлы/Конфигурация/Журнал
+        web.WebServer.STATUS.id = ID;
+        web.WebServer.STATUS.serial = Serial;
+        web.WebServer.STATUS.ip = utyl.getIPLocal();
+        web.WebServer.STATUS.serverIP = ServerIP;
+        web.WebServer.STATUS.serverPort = ServerPort;
+        web.WebServer.STATUS.version = web.WebUtil.appVersion();
+        web.WebServer.start();
+        web.WebServer.STATUS.log("INFO", "Клиент синхронизации запущен, web-интерфейс "
+                + (web.WebServer.started ? "активен" : "отключён (WebEnabled != 1 в Sync.config)"));
+
        /* Timer a_timer = new Timer();
         AccidentTimer ac = new AccidentTimer();
         a_timer.scheduleAtFixedRate(ac, 60*1000, 5*60*1000);

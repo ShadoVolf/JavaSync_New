@@ -241,8 +241,17 @@ private void ChangeServer(){
         if (in==null & in192!=null){
             in=in192;
         }
+        if (in==null){
+            //Нет адресов 172.*/192.* (например, Linux/CI-среда) — не падаем,
+            //возвращаем адрес localhost или 127.0.0.1
+            try {
+                return InetAddress.getLocalHost().getHostAddress();
+            } catch (Exception ex) {
+                return "127.0.0.1";
+            }
+        }
         return in.getHostAddress();
-    }  
+    }
 
   /**
    * Возвращает True если OS Windows XP
