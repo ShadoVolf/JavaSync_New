@@ -73,8 +73,18 @@ public final class WebRouter {
                     return;
                 }
                 String json = "{\"status\":" + WebUtil.json(WebServer.STATUS.toMap())
-                        + ",\"dirs\":" + WebUtil.json(WebServer.STATUS.dirCounts()) + "}";
+                        + ",\"dirs\":" + WebUtil.json(WebServer.STATUS.dirCounts())
+                        + ",\"monitor\":" + monitorJson() + "}";
                 send(t, 200, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8));
+            }
+            case "/api/server" -> {
+                if (user == null) {
+                    send(t, 401, "application/json; charset=utf-8",
+                            "{\"error\":\"unauthorized\"}".getBytes(StandardCharsets.UTF_8));
+                    return;
+                }
+                send(t, 200, "application/json; charset=utf-8",
+                        WebUtil.json(WebSettings.serverInfo()).getBytes(StandardCharsets.UTF_8));
             }
             case "/static/style.css" -> send(t, 200, "text/css; charset=utf-8",
                     Css.STYLE.getBytes(StandardCharsets.UTF_8));
@@ -85,6 +95,30 @@ public final class WebRouter {
                 }
                 switch (path) {
                     case "/", "/index.html" -> sendHtml(t, WebPages.dashboard(user));
+                    case "/server" -> sendHtml(t, WebPages.serverPage(user));
+                    case "/settings" -> sendHtml(t, WebPages.settingsPage(user, null));
+                    case "/settings/save" -> {
+                        if (!"POST".equals(method)) {
+                            redirect(t, "/settings");
+                            return;
+                        }
+                        if (user == null || !user.admin()) {
+                            send(t, 403, "text/plain; charset=utf-8",
+                                    "Доступно только Администратору".getBytes(StandardCharsets.UTF_8));
+                            return;
+                        }
+                        var form = readForm(t);
+                        Map<String, String> values = new LinkedHashMap<>();
+                        for (var e : form.entrySet()) {
+                            if (e.getKey().startsWith("opt_")) {
+                                values.put(e.getKey().substring(4), e.getValue());
+                            }
+                        }
+                        var result = WebSettings.save(values);
+                        WebServer.STATUS.log(result.ok() ? "INFO" : "ERROR",
+                                "Настройки: " + result.message());
+                        sendHtml(t, WebPages.settingsPage(user, result));
+                    }
                     case "/files" -> {
                         var q = query(t);
                         int offset = parseInt(q.getOrDefault("offset", "0"));
@@ -122,6 +156,45 @@ public final class WebRouter {
     }
 
     // ----------------------------------------------------------------- helpers
+
+    /** JSON мониторинга ресурсов (вложенные диски сериализуются вручную). */
+    static String monitorJson() {
+        var mon = WebMonitor.snapshot();
+        StringBuilder b = new StringBuilder(WebUtil.json(mon));
+        // заменяем строковое поле disks на объект
+        int i = b.indexOf("\"disks\":\"");
+        if (i >= 0) {
+            int end = b.indexOf("\",\"", i + 9);
+            String raw = b.substring(i + 9, end);
+            StringBuilder repl = new StringBuilder("\"disks\":{");
+            Object d = mon.get("disks");
+            if (d instanceof Map<?, ?> disks) {
+                boolean first = true;
+                for (var e : disks.entrySet()) {
+                    if (!first) {
+                        repl.append(',');
+                    }
+                    first = false;
+                    repl.append('"').append(WebUtil.jsonEsc(String.valueOf(e.getKey()))).append("\":{");
+                    if (e.getValue() instanceof Map<?, ?> info) {
+                        boolean f2 = true;
+                        for (var ie : info.entrySet()) {
+                            if (!f2) {
+                                repl.append(',');
+                            }
+                            f2 = false;
+                            repl.append('"').append(ie.getKey()).append("\":\"")
+                                    .append(WebUtil.jsonEsc(String.valueOf(ie.getValue()))).append("\"");
+                        }
+                    }
+                    repl.append('}');
+                }
+            }
+            repl.append('}');
+            b.replace(i, end + 1, repl.toString().isEmpty() ? "\"disks\":{}" : repl.toString());
+        }
+        return b.toString();
+    }
 
     static WebSessions.User user(com.sun.net.httpserver.HttpExchange t) {
         String token = token(t);

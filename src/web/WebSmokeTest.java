@@ -105,6 +105,49 @@ public class WebSmokeTest {
         check(postForm(base + "/login", "username=admin&password=WRONG&next=/") == null,
                 "wrong password rejected");
 
+        // 16. server page: выбранный сервер + лог подключения
+        WebServer.STATUS.log("SERVER", "Выбран сервер синхронизации 192.168.0.2:8082");
+        var serverPage = get(base + "/server", cookie);
+        check(serverPage.contains("Сервер синхронизации"), "server page title");
+        check(serverPage.contains("Лог подключения"), "server page has connection log");
+        check(serverPage.contains("192.168.0.2"), "server page selected ip");
+
+        // 17. /api/server
+        var apiServer = get(base + "/api/server", cookie);
+        check(apiServer.contains("\"ip\""), "api server json");
+
+        // 18. monitor resources on dashboard + api
+        check(dash.contains("Ресурсы ПК и процесса"), "dashboard has resources panel");
+        check(dash.contains("CPU системы"), "dashboard has cpu row");
+        check(dash.contains("Память системы"), "dashboard has ram row");
+        check(status.contains("\"monitor\":"), "api status has monitor");
+        check(status.contains("\"cpu_system\""), "api status monitor cpu");
+        check(status.contains("\"ram_used_pct\""), "api status monitor ram");
+        check(status.contains("\"disks\":{"), "api status monitor disks");
+        check(status.contains("\"heap_used_mb\""), "api status monitor heap");
+
+        // 19. settings page (admin): форма редактирования
+        var settings = get(base + "/settings", cookie);
+        check(settings.contains("Настройки программы"), "settings page title");
+        check(settings.contains("Сохранить на сервер"), "settings save button");
+        check(settings.contains("MySQL"), "settings mentions MySQL");
+
+        // 20. settings page for operator: только просмотр
+        var opSettings = get(base + "/settings", opCookie);
+        check(opSettings.contains("Настройки программы"), "settings page for operator");
+        check(!opSettings.contains("Сохранить на сервер") || opSettings.contains("Администратору"),
+                "settings readonly for operator");
+
+        // 21. theme toggle + dark css
+        var css = get(base + "/static/style.css", cookie);
+        check(css.contains("[data-theme=\"dark\"]"), "css has dark theme");
+        check(css.contains("[data-theme=\"light\"]"), "css has light theme");
+        check(get(base + "/", cookie).contains("toggleTheme"), "theme toggle button");
+
+        // 22. /settings/save POST for operator -> 403
+        int saveOp = postCode(base + "/settings/save", opCookie);
+        check(saveOp == 403, "settings save forbidden for operator");
+
         System.out.println("ALL CHECKS DONE");
         WebServer.stop();
         System.exit(0);

@@ -112,21 +112,41 @@ public class JavaSync2 {
    if (!Config.get("Serial#").toString().contains("###")){   // Проверяем установлен ли серийный номер в конфигурационом файле
       Connection.TestServers(Config);
       Connection.printServersTable();
+      //Лог подключения к серверу синхронизации для web-интерфейса (страница «Сервер»)
+      {
+          ArrayList serversList = OptionsSync.getServerList();
+          int onlineCount = 0;
+          if (serversList != null) {
+              for (Object row : serversList) {
+                  if (row instanceof HashMap sr) {
+                      String onl = String.valueOf(sr.get("Online"));
+                      if ("true".equals(onl) || "1".equals(onl)) {
+                          onlineCount++;
+                      }
+                  }
+              }
+          }
+          web.WebServer.STATUS.log("SERVER", "Список серверов приложений получен: "
+                  + (serversList == null ? 0 : serversList.size()) + " шт., онлайн: " + onlineCount);
+      }
         ClassConstants.setStatus(true);
         TimingLog("Список серверов получен и проверен");
-      //***************************************************************************************** 
+      //*****************************************************************************************
       //**Работа************************************
         //HashMap server=OptionsSync.getServer();
        //тестовый сервер
        HashMap server=OptionsSync.getLocalServer();
-        
+
        ServerIP=server.get("IP").toString();
        ServerPort=Integer.valueOf(server.get("Port").toString());
+       web.WebServer.STATUS.serverIP = ServerIP;
+       web.WebServer.STATUS.serverPort = ServerPort;
+       web.WebServer.STATUS.log("SERVER", "Выбран сервер синхронизации " + ServerIP + ":" + ServerPort);
        if (utyl.isXP()){
-         System.out.println("Connection....   "+ServerIP+"  PORT:"+ ServerPort);   
+         System.out.println("Connection....   "+ServerIP+"  PORT:"+ ServerPort);
        }
        else {
-         System.out.println("\u001B[32m"+"Connection....  \u001B[34mIP "+ServerIP+"  PORT:"+ ServerPort);  
+         System.out.println("\u001B[32m"+"Connection....  \u001B[34mIP "+ServerIP+"  PORT:"+ ServerPort);
        }
         
        utyl u = new utyl();

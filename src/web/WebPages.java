@@ -45,18 +45,23 @@ public final class WebPages {
                   <div class="brand">JavaSync2<span class="brand-sub">синхронизация файлов</span></div>
                   <nav class="nav">
                     <a href="/"%s>Обзор</a>
+                    <a href="/server"%s>Сервер</a>
                     <a href="/files"%s>Файлы</a>
+                    <a href="/settings"%s>Настройки</a>
                     <a href="/config"%s>Конфигурация</a>
                     <a href="/log"%s>Журнал</a>
                   </nav>
                   <div class="userbox">
+                    <button class="theme-toggle" onclick="toggleTheme()" title="Переключить тему">◐ тема</button>
                     <span class="badge %s">%s</span>
                     <span class="username">%s</span>
                     <a href="/logout" class="btn btn-ghost btn-small">Выход</a>
                   </div>
                 </header>""".formatted(
                 "dashboard".equals(pageId) ? " class=\"active\"" : "",
+                "server".equals(pageId) ? " class=\"active\"" : "",
                 "files".equals(pageId) ? " class=\"active\"" : "",
+                "settings".equals(pageId) ? " class=\"active\"" : "",
                 "config".equals(pageId) ? " class=\"active\"" : "",
                 "log".equals(pageId) ? " class=\"active\"" : "",
                 user != null && user.admin() ? "badge-admin" : "badge-operator",
@@ -70,6 +75,7 @@ public final class WebPages {
                 <meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>%s — JavaSync2</title>
                 <link rel="stylesheet" href="/static/style.css">
+                %s
                 </head>
                 <body>
                 %s
@@ -78,7 +84,7 @@ public final class WebPages {
                 </main>
                 %s
                 </body>
-                </html>""".formatted(WebUtil.esc(title), nav, body, scripts == null ? "" : scripts);
+                </html>""".formatted(WebUtil.esc(title), Css.THEME_JS, nav, body, scripts == null ? "" : scripts);
     }
 
     // --------------------------------------------------------------- обзор
@@ -87,9 +93,12 @@ public final class WebPages {
         var st = WebServer.STATUS;
         var m = st.toMap();
         var dirs = st.dirCounts();
+        var mon = WebMonitor.snapshot();
+        var srv = WebSettings.serverInfo();
 
         String cards = """
                 <div class="cards">
+                  %s
                   %s
                   %s
                   %s
@@ -100,7 +109,8 @@ public final class WebPages {
                 card(String.valueOf(m.get("total_sent")), "Отправлено всего"),
                 card(String.valueOf(m.get("total_errors")), "Ошибок всего"),
                 card(String.valueOf(m.get("total_cycles")), "Циклов синхронизации"),
-                card("Работает", "Клиент (uptime " + WebUtil.uptime((Long) m.get("uptime_sec")) + ")"));
+                card("Работает", "Клиент (uptime " + WebUtil.uptime((Long) m.get("uptime_sec")) + ")"),
+                card(String.valueOf(mon.get("cpu_system")), "CPU системы"));
 
         String adminBtns = user != null && user.admin() ? """
                 <form method="post" action="/sync/now" class="inline-form">
@@ -112,11 +122,11 @@ public final class WebPages {
                   <tr><td>Клиент</td><td>Работает (uptime %s)</td></tr>
                   <tr><td>ID / серийный номер</td><td>%s / %s</td></tr>
                   <tr><td>IP станции</td><td>%s</td></tr>
-                  <tr><td>Сервер приложений</td><td>%s</td></tr>
-                  <tr><td>Последний цикл</td><td>%s</td></tr>
-                  <tr><td>Последний файл</td><td>%s</td></tr>
-                  <tr><td>Отправлено в последнем цикле</td><td>%d</td></tr>
-                  <tr><td>Ошибок в последнем цикле</td><td>%d</td></tr>
+                  <tr><td>Сервер синхронизации (выбранный)</td><td id="k-server">%s</td></tr>
+                  <tr><td>Последний цикл</td><td id="k-last-sync">%s</td></tr>
+                  <tr><td>Последний файл</td><td id="k-last-file">%s</td></tr>
+                  <tr><td>Отправлено в последнем цикле</td><td id="k-last-sent">%d</td></tr>
+                  <tr><td>Ошибок в последнем цикле</td><td id="k-last-errors">%d</td></tr>
                   <tr><td>Файлов в архиве</td><td>%s</td></tr>
                   <tr><td>Активных сессий</td><td>%d</td></tr>
                   <tr><td>Версия</td><td>%s</td></tr>
@@ -132,6 +142,25 @@ public final class WebPages {
                 (Integer) m.get("active_sessions"),
                 WebUtil.esc(String.valueOf(m.get("version"))));
 
+        // панель ресурсов ПК и процесса
+        String resRows = """
+                <table class="kv">
+                  <tr><td>CPU системы</td><td id="m-cpu">%s (%s ядер, load %s)</td></tr>
+                  <tr><td>CPU процесса JavaSync2</td><td id="m-proc-cpu">%s</td></tr>
+                  <tr><td>Память системы</td><td id="m-ram">%s%% занято из %s ГБ</td></tr>
+                  <tr><td>Память процесса (куча JVM)</td><td id="m-heap">%s из %s МБ (%s%%)</td></tr>
+                  <tr><td>Диск (каталог станции)</td><td id="m-disk">%s</td></tr>
+                  <tr><td>ОС / Java / PID</td><td>%s / %s / %s</td></tr>
+                </table>""".formatted(
+                String.valueOf(mon.get("cpu_system")), String.valueOf(mon.get("cpu_cores")),
+                String.valueOf(mon.get("load_average")),
+                String.valueOf(mon.get("cpu_process")),
+                String.valueOf(mon.get("ram_used_pct")), String.valueOf(mon.get("ram_total_gb")),
+                String.valueOf(mon.get("heap_used_mb")), String.valueOf(mon.get("heap_max_mb")),
+                String.valueOf(mon.get("heap_pct")),
+                diskSummary(mon),
+                String.valueOf(mon.get("os")), String.valueOf(mon.get("java")), String.valueOf(mon.get("pid")));
+
         String body = """
                 <div class="page-head"><h1>Обзор</h1>
                   <div class="head-actions">%s
@@ -140,8 +169,9 @@ public final class WebPages {
                 </div>
                 %s
                 <div class="panel"><div class="panel-head">Состояние синхронизации</div>%s</div>
+                <div class="panel"><div class="panel-head">Ресурсы ПК и процесса</div>%s</div>
                 <div class="panel"><div class="panel-head">Последние события</div>%s</div>""".formatted(
-                adminBtns, cards, syncRows, logTable(st.logCopy(null, null, 12)));
+                adminBtns, cards, syncRows, resRows, logTable(st.logCopy(null, null, 12)));
 
         String script = """
                 <script>
@@ -152,6 +182,7 @@ public final class WebPages {
                     const s = await r.json();
                     const w = s.status || {};
                     const set = (id, v) => { const el = document.getElementById(id); if (el && v !== null && v !== undefined) el.textContent = v; };
+                    set('k-server', w.server || '—');
                     set('k-last-sync', w.last_sync || '—');
                     set('k-last-file', w.last_file || '—');
                     set('k-last-sent', w.last_sent);
@@ -160,28 +191,167 @@ public final class WebPages {
                     set('k-total-errors', w.total_errors);
                     set('k-total-cycles', w.total_cycles);
                     set('k-queue', s.dirs && s.dirs.queue !== undefined ? s.dirs.queue : '—');
+                    if (s.monitor) {
+                      set('m-cpu', (s.monitor.cpu_system||'—') + ' (' + (s.monitor.cpu_cores||'—') + ' ядер, load ' + (s.monitor.load_average||'—') + ')');
+                      set('m-proc-cpu', s.monitor.cpu_process || '—');
+                      set('m-ram', (s.monitor.ram_used_pct||'—') + '% занято из ' + (s.monitor.ram_total_gb||'—') + ' ГБ');
+                      set('m-heap', (s.monitor.heap_used_mb||'—') + ' из ' + (s.monitor.heap_max_mb||'—') + ' МБ (' + (s.monitor.heap_pct||'—') + '%)');
+                      set('m-disk', s.monitor.disk_summary || '—');
+                    }
                   } catch (e) { /* сервер недоступен — пропускаем */ }
                 }
                 setInterval(refreshStatus, 10000);
                 </script>""";
-        // id для refresh: добавим их в таблицу через атрибуты (простая замена)
-        syncRows = syncRows
-                .replace("Последний цикл</td><td>", "Последний цикл</td><td id='k-last-sync'>")
-                .replace("Последний файл</td><td>", "Последний файл</td><td id='k-last-file'>")
-                .replace("цикле</td><td>", "цикле</td><td id='k-last-sent'>")
-                .replace("цикле</td><td>", "цикле</td><td id='k-last-errors'>");
-        body = """
-                <div class="page-head"><h1>Обзор</h1>
-                  <div class="head-actions">%s
-                    <span class="muted">статус обновляется каждые 10 с</span>
-                  </div>
-                </div>
-                %s
-                <div class="panel"><div class="panel-head">Состояние синхронизации</div>%s</div>
-                <div class="panel"><div class="panel-head">Последние события</div>%s</div>""".formatted(
-                adminBtns, cards, syncRows, logTable(st.logCopy(null, null, 12)));
 
         return page("Обзор", "dashboard", user, body, script);
+    }
+
+    /** Сводка дисков для панели ресурсов. */
+    static String diskSummary(Map<String, Object> mon) {
+        Object d = mon.get("disks");
+        if (!(d instanceof Map<?, ?> disks) || disks.isEmpty()) {
+            return "—";
+        }
+        StringBuilder b = new StringBuilder();
+        for (var e : disks.entrySet()) {
+            if (b.length() > 0) {
+                b.append("; ");
+            }
+            b.append(e.getKey());
+            if (e.getValue() instanceof Map<?, ?> info) {
+                b.append(": свободно ").append(info.get("free_gb")).append(" из ")
+                        .append(info.get("total_gb")).append(" ГБ (занято ")
+                        .append(info.get("used_pct")).append(")");
+            }
+        }
+        return b.toString();
+    }
+
+    /** Карточка сервера синхронизации: выбранный сервер, список, лог подключения. */
+    static String serverPage(WebSessions.User user) {
+        var srv = WebSettings.serverInfo();
+        var st = WebServer.STATUS;
+        String active = srv.get("ip") + ":" + srv.get("port");
+
+        StringBuilder sb = new StringBuilder();
+        Object list = srv.get("list");
+        int n = 0;
+        if (list instanceof List<?> servers && !servers.isEmpty()) {
+            sb.append("""
+                    <table class="table"><thead><tr><th>IP</th><th>Порт</th><th>Online</th><th>Активный</th><th>Время доступа</th></tr></thead><tbody>""");
+            for (Object row : servers) {
+                if (!(row instanceof Map<?, ?> s)) {
+                    continue;
+                }
+                n++;
+                boolean online = "true".equals(String.valueOf(s.get("online"))) || "1".equals(String.valueOf(s.get("online")));
+                boolean act = "true".equals(String.valueOf(s.get("active"))) || "1".equals(String.valueOf(s.get("active")));
+                sb.append("<tr><td>").append(WebUtil.esc(String.valueOf(s.get("ip"))))
+                        .append("</td><td>").append(WebUtil.esc(String.valueOf(s.get("port"))))
+                        .append("</td><td><span class=\"badge ").append(online ? "badge-ok" : "badge-error").append("\">")
+                        .append(online ? "Онлайн" : "Офлайн").append("</span></td>")
+                        .append("<td>").append(act ? "<span class=\"badge badge-info\">выбран</span>" : "").append("</td>")
+                        .append("<td>").append(WebUtil.esc(String.valueOf(s.get("access_time")))).append("</td></tr>");
+            }
+            sb.append("</tbody></table>");
+        }
+        if (n == 0) {
+            sb.append("<table class=\"table\"><tbody><tr><td class=\"empty\">Список серверов не загружен (получается при старте клиента от сервера приложений)</td></tr></tbody></table>");
+        }
+
+        String body = """
+                <div class="page-head"><h1>Сервер синхронизации</h1>
+                  <span class="muted">обновляется каждые 10 с</span></div>
+                <div class="cards">
+                  %s
+                  %s
+                  %s
+                </div>
+                <div class="panel"><div class="panel-head">Доступные серверы приложений</div>%s</div>
+                <div class="panel"><div class="panel-head">Лог подключения к серверу</div>%s</div>""".formatted(
+                card(WebUtil.esc(active), "Выбранный сервер"),
+                card(String.valueOf(srv.get("access_time")), "Время доступа, мс"),
+                card(st.serverPort > 0 ? "Подключён" : "Нет", "Состояние подключения"),
+                sb.toString(),
+                logTable(st.logCopy("SERVER", null, 50)));
+
+        String script = """
+                <script>
+                async function refreshServer() {
+                  try {
+                    const r = await fetch('/api/server');
+                    if (!r.ok) return;
+                    const s = await r.json();
+                    const set = (id, v) => { const el = document.getElementById(id); if (el && v !== null && v !== undefined) el.textContent = v; };
+                    set('s-active', s.ip + ':' + s.port);
+                    set('s-access', String(s.access_time || '—'));
+                    set('s-conn', s.ip && s.ip !== '—' ? 'Подключён' : 'Нет');
+                  } catch (e) {}
+                }
+                setInterval(refreshServer, 10000);
+                </script>""";
+        return page("Сервер", "server", user, body, script);
+    }
+
+    /** Страница настроек: все опции программы с редактированием. */
+    static String settingsPage(WebSessions.User user, WebSettings.SaveResult result) {
+        var opts = WebSettings.current();
+        boolean admin = user != null && user.admin();
+
+        StringBuilder rows = new StringBuilder();
+        if (opts.isEmpty()) {
+            rows.append("<tr><td colspan=\"2\" class=\"empty\">Опции не загружены (сервер недоступен?)</td></tr>");
+        } else {
+            for (var e : opts.entrySet()) {
+                String key = e.getKey();
+                String val = e.getValue();
+                rows.append("<tr><td><code>").append(WebUtil.esc(key))
+                        .append("</code></td><td>");
+                if (admin) {
+                    rows.append("<input type=\"text\" name=\"opt_").append(WebUtil.esc(key))
+                            .append("\" value=\"").append(WebUtil.esc(val)).append("\">");
+                } else {
+                    rows.append(WebUtil.esc(val));
+                }
+                rows.append("</td></tr>");
+            }
+        }
+
+        String resultHtml = result == null ? "" : result.ok()
+                ? "<div class=\"alert alert-ok\">" + WebUtil.esc(result.message()) + "</div>"
+                : "<div class=\"alert alert-error\">" + WebUtil.esc(result.message()) + "</div>";
+
+        String formOpen = admin ? "<form method=\"post\" action=\"/settings/save\" class=\"opts\">" : "";
+        String formClose = admin ? """
+                <div class="filters">
+                  <button type="submit" class="btn btn-primary">Сохранить на сервер</button>
+                </div>
+                </form>""" : "<div class=\"muted\">Редактирование доступно Администратору. Оператор ПСИ видит значения.</div>";
+
+        String body = """
+                <div class="page-head"><h1>Настройки программы</h1>
+                  <span class="muted">хранятся в MySQL на сервере (Program_Options_Service)</span></div>
+                %s
+                %s
+                <div class="panel"><div class="panel-head">Опции синхронизации%s</div>
+                <table class="table"><thead><tr><th>Параметр</th><th>Значение</th></tr></thead><tbody>%s</tbody></table>
+                </div>
+                %s""".formatted(
+                resultHtml, formOpen,
+                admin ? " — после сохранения можно перезапустить синхронизацию" : "",
+                rows.toString(), formClose);
+
+        String restart = admin ? """
+                <div class="panel"><div class="panel-head">Перезапуск синхронизации с новыми настройками</div>
+                <p class="muted">Сохраните настройки, затем перезапустите клиент: программа перечитает опции с сервера
+                (LoadOptions) и начнёт циклы с новыми значениями (интервал, каталоги, фильтры).</p>
+                <form method="post" action="/sync/now" class="inline-form">
+                  <button type="submit" class="btn btn-primary">Синхронизировать сейчас</button>
+                </form>
+                </div>""" : "";
+
+        body = body + restart;
+        return page("Настройки", "settings", user, body, null);
     }
 
     static String card(String value, String label) {
