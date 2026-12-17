@@ -2,6 +2,7 @@ package web;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Iterator;
 import java.util.Map;
 
 /**
@@ -60,6 +61,30 @@ public class WebRoutes {
             }
             if (path.equals("/") || path.equals("/index.html")) {
                 html(t, WebHandlers.dashboard(user));
+            } else if (path.equals("/server")) {
+                html(t, WebHandlers.serverPage(user));
+            } else if (path.equals("/settings")) {
+                html(t, WebHandlers.settingsPage(user, WebSessions.isAdmin(token(t)), null));
+            } else if (path.equals("/settings/save")) {
+                if (!"POST".equals(t.getRequestMethod())) {
+                    redirect(t, "/settings");
+                    return;
+                }
+                if (!WebSessions.isAdmin(token(t))) {
+                    out(t, 403, "text/plain; charset=utf-8", "Доступно только Администратору".getBytes("UTF-8"));
+                    return;
+                }
+                Map<String, String> form = WebServer.readForm(t);
+                Map values = new java.util.LinkedHashMap();
+                for (Iterator it2 = form.entrySet().iterator(); it2.hasNext();) {
+                    Map.Entry e = (Map.Entry) it2.next();
+                    if (String.valueOf(e.getKey()).startsWith("opt_")) {
+                        values.put(String.valueOf(e.getKey()).substring(4), String.valueOf(e.getValue()));
+                    }
+                }
+                WebSettings.SaveResult result = WebSettings.save(values);
+                WebServer.STATUS.log(result.ok ? "INFO" : "ERROR", "Настройки: " + result.message);
+                html(t, WebHandlers.settingsPage(user, true, result));
             } else if (path.equals("/files")) {
                 Map<String, String> q = query(t);
                 String dir = q.get("dir");
@@ -132,6 +157,18 @@ public class WebRoutes {
                 return;
             }
             json(t, WebHandlers.jsonStatus());
+        }
+    }
+
+    /** GET /api/server — выбранный сервер и список. */
+    static class ApiServerHandler implements com.sun.net.httpserver.HttpHandler {
+
+        public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+            if (WebServer.sessionUser(t) == null) {
+                out(t, 401, "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}".getBytes("UTF-8"));
+                return;
+            }
+            json(t, WebHandlers.jsonServer());
         }
     }
 

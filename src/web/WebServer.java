@@ -73,6 +73,7 @@ public class WebServer {
             server.createContext("/login", new WebRoutes.LoginHandler());
             server.createContext("/logout", new WebRoutes.LogoutHandler());
             server.createContext("/api/status", new WebRoutes.ApiStatusHandler());
+            server.createContext("/api/server", new WebRoutes.ApiServerHandler());
             server.createContext("/api/health", new WebRoutes.ApiHealthHandler());
             server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
             server.start();

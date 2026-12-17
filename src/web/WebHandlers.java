@@ -30,11 +30,14 @@ public class WebHandlers {
                 + "<div class=\"brand\">JavaSync2<span class=\"brand-sub\">синхронизация файлов</span></div>"
                 + "<nav class=\"nav\">"
                 + "<a href=\"/\"" + ("dashboard".equals(page) ? " class=\"active\"" : "") + ">Обзор</a>"
+                + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
                 + "<a href=\"/files\"" + ("files".equals(page) ? " class=\"active\"" : "") + ">Файлы</a>"
+                + "<a href=\"/settings\"" + ("settings".equals(page) ? " class=\"active\"" : "") + ">Настройки</a>"
                 + "<a href=\"/config\"" + ("config".equals(page) ? " class=\"active\"" : "") + ">Конфигурация</a>"
                 + "<a href=\"/log\"" + ("log".equals(page) ? " class=\"active\"" : "") + ">Журнал</a>"
                 + "</nav>"
                 + "<div class=\"userbox\">"
+                + "<button class=\"theme-toggle\" onclick=\"toggleTheme()\" title=\"Переключить тему\">◐ тема</button>"
                 + "<span class=\"username\">%USERNAME%</span>"
                 + "<a href=\"/logout\" class=\"btn btn-ghost btn-small\">Выход</a>"
                 + "</div>"
@@ -49,6 +52,7 @@ public class WebHandlers {
                 + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
                 + "<title>" + WebServer.esc(title) + " — JavaSync2</title>\n"
                 + "<link rel=\"stylesheet\" href=\"/static/style.css\">\n"
+                + CSS.THEME_JS
                 + "</head>\n"
                 + "<body>\n"
                 + nav(pageId)
@@ -63,6 +67,7 @@ public class WebHandlers {
         WebStatus st = WebServer.STATUS;
         HashMap m = st.toMap();
         HashMap dirs = st.dirCounts();
+        Map mon = WebMonitor.snapshot();
 
         String cards = ""
                 + "<div class=\"cards\">"
@@ -70,34 +75,48 @@ public class WebHandlers {
                 + card(String.valueOf(m.get("total_sent")), "Отправлено всего")
                 + card(String.valueOf(m.get("total_errors")), "Ошибок всего")
                 + card(String.valueOf(m.get("total_cycles")), "Циклов синхронизации")
+                + card(String.valueOf(mon.get("cpu_system")), "CPU системы")
                 + "</div>";
 
         String syncRows = ""
                 + kv("Клиент", "Работает (uptime " + uptime((Long) m.get("uptime_sec")) + ")")
                 + kv("ID / серийный номер", WebServer.esc(String.valueOf(m.get("id"))) + " / " + WebServer.esc(String.valueOf(m.get("serial"))))
                 + kv("IP станции", WebServer.esc(String.valueOf(m.get("ip"))))
-                + kv("Сервер приложений", WebServer.esc(String.valueOf(m.get("server"))))
+                + kv("Сервер синхронизации (выбранный)", WebServer.esc(String.valueOf(m.get("server"))))
                 + kv("Последний цикл", WebServer.esc(String.valueOf(m.get("last_sync"))))
-                + kv("Отправлено в последнем цикле", String.valueOf(m.get("last_sent")))
-                + kv("Ошибок в последнем цикле", String.valueOf(m.get("last_errors")))
                 + kv("Файлов в архиве", dirs.get("archive") == null ? "—" : String.valueOf(dirs.get("archive")))
                 + kv("Активных сессий", String.valueOf(m.get("active_sessions")))
                 + kv("Версия", WebServer.esc(String.valueOf(m.get("version"))));
+
+        String resRows = ""
+                + kv("CPU системы", String.valueOf(mon.get("cpu_system")) + " (" + String.valueOf(mon.get("cpu_cores")) + " ядер, load " + String.valueOf(mon.get("load_average")) + ")")
+                + kv("CPU процесса JavaSync2", String.valueOf(mon.get("cpu_process")))
+                + kv("Память системы", String.valueOf(mon.get("ram_used_pct")) + " занято из " + String.valueOf(mon.get("ram_total_gb")) + " ГБ")
+                + kv("Память процесса (куча JVM)", String.valueOf(mon.get("heap_used_mb")) + " из " + String.valueOf(mon.get("heap_max_mb")) + " МБ (" + String.valueOf(mon.get("heap_pct")) + ")")
+                + kv("Диск (каталог станции)", WebMonitor.diskSummary((Map) mon.get("disks")))
+                + kv("ОС / Java / PID", String.valueOf(mon.get("os")) + " / " + String.valueOf(mon.get("java")) + " / " + String.valueOf(mon.get("pid")));
 
         String body = ""
                 + "<div class=\"page-head\"><h1>Обзор</h1><span class=\"muted\">страница обновляется каждые 10 с</span></div>\n"
                 + cards + "\n"
                 + "<div class=\"panel\"><div class=\"panel-head\">Состояние синхронизации</div>"
                 + "<table class=\"kv\">" + syncRows + "</table></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Ресурсы ПК и процесса</div>"
+                + "<table class=\"kv\">" + resRows + "</table></div>\n"
                 + "<div class=\"panel\"><div class=\"panel-head\">Последние события</div>"
                 + logTable(st.logCopy(), 12)
                 + "</div>";
 
         String script = "<script>\n"
                 + "function refreshStatus(){\n"
-                + "  var f=[].slice.call(arguments);f.push(function(){setTimeout(refreshStatus,10000);});\n"
+                + "  var x=null; if(window.XMLHttpRequest){x=new XMLHttpRequest();}else if(window.ActiveXObject){x=new ActiveXObject('Microsoft.XMLHTTP');}\n"
+                + "  if(!x){setTimeout(function(){window.location.reload(true);},10000);return;}\n"
+                + "  x.open('GET','/api/status',true);\n"
+                + "  x.onreadystatechange=function(){\n"
+                + "    if(x.readyState==4){setTimeout(function(){window.location.reload(true);},10000);}\n"
+                + "  };\n"
+                + "  x.send(null);\n"
                 + "}\n"
-                + "setInterval(function(){location.reload?0:0;},1000000000);\n"
                 + "setTimeout(function(){window.location.reload(true);},10000);\n"
                 + "</script>";
 
@@ -136,6 +155,119 @@ public class WebHandlers {
         }
         b.append("</tbody></table>");
         return b.toString();
+    }
+
+    // ------------------------------------------------------------- / сервер
+
+    /** Страница «Сервер»: выбранный сервер, список, лог подключения. */
+    static String serverPage(String username) {
+        Map srv = WebSettings.serverInfo();
+        WebStatus st = WebServer.STATUS;
+        String active = String.valueOf(srv.get("ip")) + ":" + String.valueOf(srv.get("port"));
+
+        StringBuffer sb = new StringBuffer();
+        List list = (List) srv.get("list");
+        int n = 0;
+        sb.append("<table class=\"table\"><thead><tr><th>IP</th><th>Порт</th><th>Online</th><th>Активный</th><th>Время доступа</th></tr></thead><tbody>");
+        if (list != null) {
+            for (Iterator it = list.iterator(); it.hasNext();) {
+                Map s = (Map) it.next();
+                n++;
+                boolean online = "true".equals(String.valueOf(s.get("online"))) || "1".equals(String.valueOf(s.get("online")));
+                boolean act = "true".equals(String.valueOf(s.get("active"))) || "1".equals(String.valueOf(s.get("active")));
+                sb.append("<tr><td>" + WebServer.esc(String.valueOf(s.get("ip"))) + "</td>")
+                        .append("<td>" + WebServer.esc(String.valueOf(s.get("port"))) + "</td>")
+                        .append("<td><span class=\"badge " + (online ? "badge-ok" : "badge-error") + "\">" + (online ? "Онлайн" : "Офлайн") + "</span></td>")
+                        .append("<td>" + (act ? "<span class=\"badge badge-info\">выбран</span>" : "") + "</td>")
+                        .append("<td>" + WebServer.esc(String.valueOf(s.get("access_time"))) + "</td></tr>");
+            }
+        }
+        if (n == 0) {
+            sb.append("<tr><td colspan=\"5\" class=\"empty\">Список серверов не загружен (получается при старте клиента)</td></tr>");
+        }
+        sb.append("</tbody></table>");
+
+        // лог подключения: события уровня SERVER из общего журнала
+        List all = st.logCopy();
+        List serverLog = new ArrayList();
+        for (int i = all.size() - 1; i >= 0 && serverLog.size() < 50; i--) {
+            String[] r = (String[]) all.get(i);
+            if ("SERVER".equals(r[1])) {
+                serverLog.add(r);
+            }
+        }
+
+        String cards = ""
+                + "<div class=\"cards\">"
+                + card(WebServer.esc(active), "Выбранный сервер")
+                + card(String.valueOf(srv.get("access_time")), "Время доступа, мс")
+                + card(st.serverPort > 0 ? "Подключён" : "Нет", "Состояние подключения")
+                + "</div>";
+
+        String body = ""
+                + "<div class=\"page-head\"><h1>Сервер синхронизации</h1><span class=\"muted\">обновляется перезагрузкой страницы</span></div>\n"
+                + cards + "\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Доступные серверы приложений</div>" + sb.toString() + "</div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Лог подключения к серверу</div>"
+                + logTable(serverLog, 50)
+                + "</div>";
+        return page("Сервер", "server", body, null);
+    }
+
+    // ------------------------------------------------------------- / настройки
+
+    /** Страница «Настройки»: все опции программы с редактированием (админ). */
+    static String settingsPage(String username, boolean isAdmin, WebSettings.SaveResult result) {
+        Map opts = WebSettings.current();
+
+        StringBuffer rows = new StringBuffer();
+        if (opts.isEmpty()) {
+            rows.append("<tr><td colspan=\"2\" class=\"empty\">Опции не загружены (сервер недоступен?)</td></tr>");
+        } else {
+            for (Iterator it = opts.entrySet().iterator(); it.hasNext();) {
+                Map.Entry e = (Map.Entry) it.next();
+                String key = String.valueOf(e.getKey());
+                String val = String.valueOf(e.getValue());
+                rows.append("<tr><td><code>" + WebServer.esc(key) + "</code></td><td>");
+                if (isAdmin) {
+                    rows.append("<input type=\"text\" name=\"opt_" + WebServer.esc(key)
+                            + "\" value=\"" + WebServer.esc(val) + "\">");
+                } else {
+                    rows.append(WebServer.esc(val));
+                }
+                rows.append("</td></tr>");
+            }
+        }
+
+        String resultHtml = "";
+        if (result != null) {
+            resultHtml = result.ok
+                    ? "<div class=\"alert alert-ok\">" + WebServer.esc(result.message) + "</div>"
+                    : "<div class=\"alert alert-error\">" + WebServer.esc(result.message) + "</div>";
+        }
+
+        String formOpen = isAdmin ? "<form method=\"post\" action=\"/settings/save\" class=\"opts\">" : "";
+        String formClose = isAdmin
+                ? "<div class=\"filters\"><button type=\"submit\" class=\"btn btn-primary\">Сохранить на сервер</button></div></form>"
+                : "<div class=\"muted\">Редактирование доступно Администратору. Оператор ПСИ видит значения.</div>";
+
+        String restart = isAdmin
+                ? "<div class=\"panel\"><div class=\"panel-head\">Перезапуск синхронизации с новыми настройками</div>"
+                + "<p class=\"muted\">Сохраните настройки, затем перезапустите клиент: программа перечитает опции с сервера (LoadOptions) и начнёт циклы с новыми значениями (интервал, каталоги, фильтры).</p>"
+                + "</div>"
+                : "";
+
+        String body = ""
+                + "<div class=\"page-head\"><h1>Настройки программы</h1><span class=\"muted\">хранятся в MySQL на сервере (Program_Options_Service)</span></div>\n"
+                + resultHtml + "\n"
+                + formOpen
+                + "<div class=\"panel\"><div class=\"panel-head\">Опции синхронизации</div>"
+                + "<table class=\"table\"><thead><tr><th>Параметр</th><th>Значение</th></tr></thead><tbody>"
+                + rows.toString()
+                + "</tbody></table></div>\n"
+                + formClose + "\n"
+                + restart;
+        return page("Настройки", "settings", body, null);
     }
 
     // ------------------------------------------------------------- /login
@@ -324,11 +456,21 @@ public class WebHandlers {
     static String jsonStatus() {
         HashMap m = WebServer.STATUS.toMap();
         HashMap dirs = WebServer.STATUS.dirCounts();
+        Map mon = WebMonitor.snapshot();
         StringBuffer b = new StringBuffer("{");
         appendJson(b, "status", m);
         b.append(",\"dirs\":");
         appendJson(b, "", dirs);
+        b.append(",\"monitor\":");
+        appendJson(b, "", mon);
         b.append("}");
+        return b.toString();
+    }
+
+    static String jsonServer() {
+        Map srv = WebSettings.serverInfo();
+        StringBuffer b = new StringBuffer();
+        appendJson(b, "", srv);
         return b.toString();
     }
 
@@ -344,7 +486,16 @@ public class WebHandlers {
                 b.append(",");
             }
             first = false;
-            b.append("\"" + e.getKey() + "\":\"" + WebServer.esc(String.valueOf(e.getValue())) + "\"");
+            Object v = e.getValue();
+            if (v instanceof Map) {
+                // вложенный объект (например, disks) сериализуем рекурсивно
+                b.append("\"" + e.getKey() + "\":");
+                appendJson(b, "", (Map) v);
+            } else if (v instanceof List) {
+                b.append("\"" + e.getKey() + "\":\"(" + ((List) v).size() + ")\"");
+            } else {
+                b.append("\"" + e.getKey() + "\":\"" + WebServer.esc(String.valueOf(v)) + "\"");
+            }
         }
         b.append("}");
     }
