@@ -25,9 +25,13 @@ public class WebHandlers {
     // ------------------------------------------------------------- разметка
 
     static String nav(String page, String username) {
+        //Серийный номер установки рядом с названием — на всех страницах с панелью
+        String serial = WebServer.serialNumber();
+        String brandSub = (serial.length() > 0 ? "установка № " + serial + " · " : "")
+                + "синхронизация файлов";
         return ""
                 + "<header class=\"topbar\">"
-                + "<div class=\"brand\">JavaSync2<span class=\"brand-sub\">синхронизация файлов</span></div>"
+                + "<div class=\"brand\">JavaSync2<span class=\"brand-sub\">" + WebServer.esc(brandSub) + "</span></div>"
                 + "<nav class=\"nav\">"
                 + "<a href=\"/\"" + ("dashboard".equals(page) ? " class=\"active\"" : "") + ">Обзор</a>"
                 + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
@@ -54,12 +58,20 @@ public class WebHandlers {
     }
 
     static String page(String title, String pageId, String username, String body, String scripts) {
+        return pageFull(title + " — JavaSync2", pageId, username, body, scripts);
+    }
+
+    /**
+     * Страница с полностью заданным <title> — страница входа использует
+     * серийный номер установки вместо названия программы.
+     */
+    static String pageFull(String fullTitle, String pageId, String username, String body, String scripts) {
         return "<!DOCTYPE html>\n"
                 + "<html lang=\"ru\">\n"
                 + "<head>\n"
                 + "<meta charset=\"utf-8\">\n"
                 + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-                + "<title>" + WebServer.esc(title) + " — JavaSync2</title>\n"
+                + "<title>" + WebServer.esc(fullTitle) + "</title>\n"
                 + "<link rel=\"stylesheet\" href=\"/static/style.css\">\n"
                 + CSS.THEME_JS
                 + "</head>\n"
@@ -80,6 +92,8 @@ public class WebHandlers {
 
         String cards = ""
                 + "<div class=\"cards\">"
+                + (WebServer.serialNumber().length() > 0
+                        ? card("№ " + WebServer.serialNumber(), "Серийный номер установки") : "")
                 + card(dirs.get("queue") == null ? "—" : String.valueOf(dirs.get("queue")), "Файлов в очереди")
                 + card(String.valueOf(m.get("total_sent")), "Отправлено всего")
                 + card(String.valueOf(m.get("total_errors")), "Ошибок всего")
@@ -324,7 +338,7 @@ public class WebHandlers {
                     + WebServer.esc(WebAuth.featureName()) + ")"
                 : "Локальные пользователи: admin / operator";
         String body = "<div class=\"login-card\">"
-                + "<div class=\"login-logo\">JavaSync2</div>"
+                + "<div class=\"login-logo\">" + WebServer.esc(WebServer.serialTitle()) + "</div>"
                 + "<div class=\"login-sub\">Вход в интерфейс синхронизации</div>"
                 + "<div class=\"login-mode\">" + WebServer.esc(WebAuth.modeTitle()) + "</div>"
                 + (error == null || error.length() == 0 ? "" : "<div class=\"alert alert-error\">" + WebServer.esc(error) + "</div>")
@@ -338,7 +352,9 @@ public class WebHandlers {
                 + "</form>"
                 + "<div class=\"login-note\">" + modeNote + "</div>"
                 + "</div>";
-        String html = page("Вход", "", "<div class=\"login-wrap\">" + body + "</div>", null);
+        // в <title> — серийный номер установки вместо названия программы
+        String html = pageFull(WebServer.serialTitle() + " — вход", "", "",
+                "<div class=\"login-wrap\">" + body + "</div>", null);
         // без верхней панели на странице входа
         return html.replace(nav(""), "");
     }

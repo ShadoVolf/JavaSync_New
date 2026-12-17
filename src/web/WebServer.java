@@ -99,6 +99,28 @@ public class WebServer {
         started = false;
     }
 
+    /** Серийный номер установки: STATUS.serial, иначе Serial# из Sync.config; "" если не задан. */
+    public static String serialNumber() {
+        String s = STATUS.serial == null ? "" : STATUS.serial.trim();
+        if (s.length() > 0 && !s.contains("###")) {
+            return s;
+        }
+        LinkedHashMap conf = OptionsSync.getConfig();
+        if (conf != null && conf.get("Serial#") != null) {
+            String c = String.valueOf(conf.get("Serial#")).trim();
+            if (c.length() > 0 && !c.contains("###")) {
+                return c;
+            }
+        }
+        return "";
+    }
+
+    /** Подпись установки для заголовков страниц: «Установка № 76648». */
+    public static String serialTitle() {
+        String s = serialNumber();
+        return s.length() > 0 ? "Установка № " + s : "Серийный номер установки не задан";
+    }
+
     /** Краткое описание настроенной БД авторизации (для журнала). */
     static String authSummary() {
         LinkedHashMap conf = OptionsSync.getConfig();

@@ -59,6 +59,10 @@ public class WebSmokeTest {
         check(login.contains("login-card"), "login page renders");
         check(login.contains("login-mode"), "login page shows auth mode");
         check(login.contains("admin / operator"), "login local users note");
+        // заголовок входа — серийный номер установки вместо названия программы
+        check(login.contains("<title>Установка № SER123 — вход</title>"), "login title shows serial");
+        check(login.contains("<div class=\"login-logo\">Установка № SER123</div>"), "login header shows serial");
+        check(login.indexOf("JavaSync2") < 0, "login page has no program name");
 
         // 5. login POST
         Map<String, String> form = new LinkedHashMap<String, String>();
@@ -78,6 +82,10 @@ public class WebSmokeTest {
         check(dash.contains(">admin</span>"), "topbar shows username");
         check(dash.indexOf("%USERNAME%") < 0, "no username placeholder left");
         check(dash.contains("<span class=\"badge badge-error\">Остановлены</span>"), "sync state badge rendered");
+        // серийный номер установки на основной странице и в панели
+        check(dash.contains(">№ SER123</div>"), "dashboard serial card");
+        check(dash.contains("Серийный номер установки"), "dashboard serial label");
+        check(dash.contains("установка № SER123"), "topbar shows serial");
 
         // 7. files
         String files = get(base + "/files", cookie);

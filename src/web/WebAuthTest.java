@@ -28,6 +28,19 @@ public class WebAuthTest {
         check(WebAuth.verifyPassword("5EBE2294ECD0E0F08EAB7690D2A6EE69", "secret"), "md5 hex uppercase ok");
         check(!WebAuth.verifyPassword("abc", "secret"), "non-hex short denied");
 
+        // --- нормализация логинов вида «Прокофьев Д.В.» ---
+        check("Прокофьев Д.В.".equals(WebAuth.normalizeLogin("  Прокофьев  Д.В.  ")),
+                "normalizeLogin trims and collapses spaces");
+        check("Прокофьев Д.В.".equals(WebAuth.normalizeLogin("Прокофьев\u00A0Д.В.")),
+                "normalizeLogin replaces NBSP with space");
+        check("".equals(WebAuth.normalizeLogin("   \t\n ")), "normalizeLogin spaces only -> empty");
+        check(WebAuth.loginKey("Прокофьев Д.В.").equals(WebAuth.loginKey("Прокофьев  Д. В.")),
+                "loginKey ignores space differences (Д.В. vs Д. В.)");
+        check(WebAuth.loginKey("ПРОКОФЬЕВ д.в.").equals(WebAuth.loginKey("Прокофьев Д.В.")),
+                "loginKey case-insensitive");
+        check(WebAuth.loginKey("Прокофьев\u00A0Д.В.").equals(WebAuth.loginKey("Прокофьев Д.В.")),
+                "loginKey ignores NBSP");
+
         // --- подбор колонок (как в RocketBot: синонимы без учёта регистра) ---
         List cols = new ArrayList();
         cols.add("id");

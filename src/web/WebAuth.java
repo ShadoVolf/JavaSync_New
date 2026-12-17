@@ -122,7 +122,14 @@ public class WebAuth {
      * недоступности БД — локальные пользователи (фолбэк как в RocketBot).
      */
     public static AuthResult login(String user, String pass, String ip) {
-        if (user == null || pass == null || user.trim().length() == 0 || pass.length() == 0) {
+        if (user == null || pass == null || pass.length() == 0) {
+            return AuthResult.deny("local", "Неверный логин или пароль");
+        }
+        // нормализация логина: неразрывные пробелы -> обычные, схлопывание
+        // последовательных пробелов, обрезка краёв (логин вида «Прокофьев Д.В.»
+        // сохраняет внутренний пробел)
+        String normUser = normalizeLogin(user);
+        if (normUser.length() == 0) {
             return AuthResult.deny("local", "Неверный логин или пароль");
         }
         if (!loginAllowed(ip)) {
@@ -130,7 +137,7 @@ public class WebAuth {
         }
         if (dbConfigured()) {
             try {
-                AuthResult r = authByDb(user.trim(), pass);
+                AuthResult r = authByDb(normUser, pass);
                 if (r != null) {
                     return r;
                 }
@@ -304,15 +311,36 @@ public class WebAuth {
                         + "» не найдены колонки логина/пароля");
             }
 
-            // строка пользователя
-            Map row = queryUser(con, usersTable, loginCol, passwordCol, roleCol, user);
-            if (row == null || !verifyPassword(str(row.get("__password__"), null), pass)) {
+            // строка пользователя: сначала точное совпадение (использует индекс),
+            // затем сравнение без учёта пробелов/неразрывных пробелов/регистра —
+            // логин может быть вида «Прокофьев Д.В.», а в БД пробелы могут
+            // отличаться (НБП из Word, двойные пробелы, «Д. В.» вместо «Д.В.»)
+            List all = null;
+            Map row = queryUserExact(con, usersTable, loginCol, passwordCol, roleCol, user);
+            String matchNote = "точное совпадение";
+            if (row == null) {
+                all = queryUsersAll(con, usersTable, loginCol, passwordCol, roleCol);
+                row = matchUserWithoutSpaces(all, user);
+                matchNote = "совпадение без учёта пробелов";
+            }
+            if (row == null) {
+                WebServer.STATUS.log("SERVER", "WebAuth: пользователь «" + user
+                        + "» не найден в таблице «" + usersTable + "» (" + describeLogins(all) + ")");
+                return AuthResult.deny("db", "Неверный логин или пароль");
+            }
+            if (!verifyPassword(str(row.get("__password__"), null), pass)) {
+                WebServer.STATUS.log("SERVER", "WebAuth: пользователь «" + user
+                        + "» найден (" + matchNote + "), но пароль не совпал");
                 return AuthResult.deny("db", "Неверный логин или пароль");
             }
             Object roleId = row.get("__role__");
             if (roleId == null || String.valueOf(roleId).trim().length() == 0) {
                 // без роли нет ни «Администратора», ни права JavaSync_Web
-                return AuthResult.deny("db", "Неверный логин или пароль");
+                WebServer.STATUS.log("SERVER", "WebAuth: вход «" + user + "»: пароль верный, но роль не задана "
+                        + (roleCol == null ? "(в таблице нет колонки роли)" : "(поле «" + roleCol + "» пусто)"));
+                return AuthResult.deny("db", roleCol == null
+                        ? "Недостаточно прав: в таблице «" + usersTable + "» нет колонки роли"
+                        : "Недостаточно прав: у пользователя «" + user + "» не заполнена роль");
             }
 
             // имя роли из справочника
@@ -368,8 +396,8 @@ public class WebAuth {
         return null;
     }
 
-    /** SELECT логин/пароль/роль пользователя (LIMIT 1). */
-    private static Map queryUser(Connection con, String table, String loginCol,
+    /** SELECT логина/пароля/роли по точному совпадению (LIMIT 1, использует индекс). */
+    private static Map queryUserExact(Connection con, String table, String loginCol,
             String passwordCol, String roleCol, String login) throws Exception {
         Map row = null;
         PreparedStatement ps = null;
@@ -398,6 +426,130 @@ public class WebAuth {
             closeQuietly(ps);
         }
         return row;
+    }
+
+    /**
+     * SELECT всех пользователей (логин/пароль/роль) для сравнения без учёта
+     * пробелов — таблица пользователей небольшая, полный обход дешёв.
+     */
+    private static List queryUsersAll(Connection con, String table, String loginCol,
+            String passwordCol, String roleCol) throws Exception {
+        List out = new ArrayList();
+        PreparedStatement ps = null;
+        ResultSet rs = null;
+        try {
+            String roleExpr = roleCol == null ? "NULL" : "`" + roleCol + "`";
+            ps = con.prepareStatement("SELECT `" + loginCol + "`, `" + passwordCol + "`, "
+                    + roleExpr + " FROM `" + table + "`");
+            rs = ps.executeQuery();
+            while (rs.next()) {
+                Map row = new HashMap();
+                row.put("__login__", rs.getString(1));
+                row.put("__password__", rs.getString(2));
+                Object role = null;
+                if (roleCol != null) {
+                    try {
+                        role = rs.getObject(3);
+                    } catch (Exception ignore) {
+                        role = rs.getString(3);
+                    }
+                }
+                row.put("__role__", role);
+                out.add(row);
+            }
+        } finally {
+            closeQuietly(rs);
+            closeQuietly(ps);
+        }
+        return out;
+    }
+
+    /** Поиск строки пользователя сравнением без пробелов/неразрывных пробелов/регистра. */
+    static Map matchUserWithoutSpaces(List rows, String login) {
+        String key = loginKey(login);
+        if (key.length() == 0 || rows == null) {
+            return null;
+        }
+        for (Iterator it = rows.iterator(); it.hasNext();) {
+            Map r = (Map) it.next();
+            Object l = r.get("__login__");
+            if (l != null && loginKey(String.valueOf(l)).equals(key)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    /** Перечисление логинов из БД для диагностики в журнале (до 5 значений). */
+    private static String describeLogins(List rows) {
+        if (rows == null) {
+            return "";
+        }
+        StringBuffer b = new StringBuffer("всего строк: ").append(rows.size());
+        int n = 0;
+        for (Iterator it = rows.iterator(); it.hasNext() && n < 5;) {
+            Map r = (Map) it.next();
+            String l = normalizeLogin(str(r.get("__login__"), null));
+            if (l.length() > 0) {
+                b.append(n == 0 ? "; есть логины: «" : "», «").append(l);
+                n++;
+            }
+        }
+        if (n > 0) {
+            b.append("»");
+        }
+        return b.toString();
+    }
+
+    // ------------------------------------------------- нормализация логинов
+
+    /** Пробелы, учитываемые при сравнении логинов: обычный, неразрывный,
+     *  узкий неразрывный, идеографический, табуляция и переводы строк. */
+    private static boolean isSpaceLike(char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+                || c == '\u00A0' || c == '\u202F' || c == '\u3000';
+    }
+
+    /**
+     * Нормализация введённого логина: неразрывные пробелы заменяются на
+     * обычные, последовательности пробелов схлопываются в одну, края
+     * обрезаются. Внутренний пробел логина «Прокофьев Д.В.» сохраняется.
+     */
+    static String normalizeLogin(String s) {
+        if (s == null) {
+            return "";
+        }
+        StringBuffer b = new StringBuffer();
+        boolean prevSpace = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (isSpaceLike(c)) {
+                prevSpace = true;
+            } else {
+                if (prevSpace && b.length() > 0) {
+                    b.append(' ');
+                }
+                b.append(c);
+                prevSpace = false;
+            }
+        }
+        return b.toString();
+    }
+
+    /** Ключ сравнения логинов: без пробелов любого вида, в нижнем регистре —
+     *  «Прокофьев Д.В.», «Прокофьев Д. В.» и «Прокофьев[НБП]Д.В.» дают один ключ. */
+    static String loginKey(String s) {
+        if (s == null) {
+            return "";
+        }
+        StringBuffer b = new StringBuffer();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!isSpaceLike(c)) {
+                b.append(Character.toLowerCase(c));
+            }
+        }
+        return b.toString();
     }
 
     /** Имя роли из users_roles_id по id (null, если справочника нет). */
