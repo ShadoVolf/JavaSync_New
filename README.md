@@ -49,6 +49,33 @@
 
 ## Настройка авторизации (Sync.config)
 
+### Авторизация через сервер приложений (по умолчанию)
+
+С версии web3-auth-viaserver web-модуль по умолчанию проверяет логин/пароль
+**через сервер приложений** (сервлет `WebAuthCheck` в проекте Main, ветка
+`web_auth_via_server`): клиент присылает логин/пароль по HTTP, все таблицы
+(«пользователи», users_roles_id, users_roles_data) читает сервер тем же
+соединением, что и остальные сервлеты. Прямое соединение с MySQL клиенту
+больше не требуется.
+
+* ключи Sync.config: `WebAuthViaServer:1` (по умолчанию включено; `0` —
+  выключить), `WebAuthServerHost`/`WebAuthServerPort` (по умолчанию берутся
+  активный сервер приложений клиента или `Application_Server_Main`/
+  `Application_Server_Main_Port`), `WebAuthServerPath` (по умолчанию
+  `/Main/WebAuthCheck`);
+* ответ сервера — «ключ=значение&…» в UTF-8: `result=ok` (admin/role/user/
+  id/matched/stored), `result=deny` (reason) или `result=error`;
+* при недоступности сервера (`result=error`, таймаут, отказ соединения) —
+  автоматический откат: прямая MySQL (`WebAuthHost/WebAuthDatabase/
+  WebAuthUser`), затем локальные admin/operator; всё пишется в консоль
+  ([AUTH] «Проверка через сервер», ответ WebAuthCheck, причина отката);
+* на сервере та же логика, что была в клиенте: нормализация логина
+  (НБП/пробелы), точное совпадение затем без пробелов и регистра,
+  пароли plaintext/MD5/SHA-1/SHA-256 в UTF-8, роль «Администратор» либо
+  право `JavaSync_Web`; пароли не логируются.
+
+### Прямая MySQL (резервный режим)
+
 ```
 WebAuthEnabled:1            # 0 — отключить вход по БД (только локальные)
 WebAuthHost:192.168.0.10    # сервер MySQL (обычно сервер Main)

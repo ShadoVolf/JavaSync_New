@@ -1,7 +1,9 @@
 package web;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Юнит-тест внутренних механизмов WebAuth (без MySQL-сервера):
@@ -152,6 +154,103 @@ public class WebAuthTest {
                 && denied.error.indexOf("WebAuthDatabase") > 0
                 && denied.error.indexOf("admin/operator") > 0,
                 "local deny explains missing DB config");
+
+        // --- авторизация ЧЕРЕЗ СЕРВЕР приложений (WebAuthCheck) ---
+        // хост: явный WebAuthServerHost, затем активный сервер клиента, затем Application_Server_Main
+        java.util.LinkedHashMap cfgSrv = new java.util.LinkedHashMap();
+        javasync2.OptionsSync.setConfig(cfgSrv);
+        javasync2.OptionsSync.setServer(null);
+        javasync2.OptionsSync.setConfig(null);
+        check(!WebAuth.viaServerEnabled(), "viaServer disabled without config (null)");
+        cfgSrv = new java.util.LinkedHashMap();
+        javasync2.OptionsSync.setConfig(cfgSrv);
+        javasync2.OptionsSync.setServer(null);
+        check(WebAuth.viaServerEnabled(), "viaServer enabled by default (empty config)");
+        check(WebAuth.serverHost(cfgSrv).length() == 0,
+                "serverHost empty without any keys -> server step skipped");
+        cfgSrv.put("WebLogVerbose", "1");
+        check(WebAuth.viaServerEnabled(), "viaServer enabled by default");
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_HOST, "10.0.0.10");
+        cfgSrv.put(WebAuth.FALLBACK_SERVER_PORT, "8081");
+        check("10.0.0.10".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 8081,
+                "serverHost/Port from Application_Server_Main fallback");
+        cfgSrv.put(WebAuth.CFG_SERVER_HOST, "172.16.0.5");
+        cfgSrv.put(WebAuth.CFG_SERVER_PORT, "18080");
+        check("172.16.0.5".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 18080,
+                "explicit WebAuthServerHost/Port wins");
+        java.util.HashMap active = new java.util.HashMap();
+        active.put("IP", "192.168.1.1");
+        active.put("Port", "9090");
+        cfgSrv.remove(WebAuth.CFG_SERVER_HOST);
+        cfgSrv.remove(WebAuth.CFG_SERVER_PORT);
+        javasync2.OptionsSync.setServer(active);
+        check("192.168.1.1".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == 9090,
+                "serverHost/Port from active app server");
+        javasync2.OptionsSync.setServer(null);
+
+        // mock-сервер: имитирует WebAuthCheck (тот же формат ответа «ключ=значение&…»)
+        com.sun.net.httpserver.HttpServer mock = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        final boolean[] gotBody = new boolean[1];
+        mock.createContext("/Main/WebAuthCheck", new com.sun.net.httpserver.HttpHandler() {
+            public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+                java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[4096];
+                int n;
+                java.io.InputStream in = t.getRequestBody();
+                while ((n = in.read(b)) > 0) {
+                    buf.write(b, 0, n);
+                }
+                in.close();
+                String body = new String(buf.toByteArray(), "UTF-8");
+                Map<String, String> form = WebServer.parseForm(body);
+                gotBody[0] = "Прокофьев Д.В.".equals(form.get("user"))
+                        && form.get("password") != null && form.get("password").length() > 0;
+                String resp;
+                if ("parolOK".equals(form.get("password"))) {
+                    resp = "result=ok&admin=0&role=%D0%9E%D0%BF%D0%B5%D1%80%D0%B0%D1%82%D0%BE%D1%80"
+                            + "&user=%D0%9F%D1%80%D0%BE%D0%BA%D0%BE%D1%84%D1%8C%D0%B5%D0%B2+%D0%94.%D0%92."
+                            + "&id=2&matched=exact&stored=hex+SHA-256";
+                } else {
+                    resp = "result=deny&reason=%D0%9D%D0%B5%D0%B2%D0%B5%D1%80%D0%BD%D1%8B%D0%B9"
+                            + "+%D0%BB%D0%BE%D0%B3%D0%B8%D0%BD+%D0%B8%D0%BB%D0%B8+%D0%BF%D0%B0%D1%80%D0%BE%D0%BB%D1%8C";
+                }
+                byte[] out = resp.getBytes("UTF-8");
+                t.getResponseHeaders().add("Content-Type", "text/plain;charset=UTF-8");
+                t.sendResponseHeaders(200, out.length);
+                java.io.OutputStream os = t.getResponseBody();
+                os.write(out);
+                os.close();
+            }
+        });
+        mock.start();
+        int mockPort = mock.getAddress().getPort();
+        cfgSrv.put(WebAuth.CFG_SERVER_HOST, "127.0.0.1");
+        cfgSrv.put(WebAuth.CFG_SERVER_PORT, String.valueOf(mockPort));
+        javasync2.OptionsSync.setConfig(cfgSrv);
+        WebAuth.AuthResult via = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.9");
+        check(via.ok && "server".equals(via.mode) && "Оператор".equals(via.role) && !via.admin,
+                "login via mock server ok (mode=server)");
+        check(gotBody[0], "mock received decoded cyrillic user and password");
+        WebAuth.AuthResult viad = WebAuth.login("Прокофьев Д.В.", "wrongpass", "10.9.9.9");
+        check(!viad.ok && "server".equals(viad.mode)
+                && viad.error.indexOf("Неверный логин или пароль") == 0,
+                "server deny passes reason to page");
+        // транспортная ошибка -> откат: сервер не настроен -> локальные с честной причиной
+        cfgSrv.put(WebAuth.CFG_SERVER_HOST, "127.0.0.1");
+        cfgSrv.put(WebAuth.CFG_SERVER_PORT, "1");
+        javasync2.OptionsSync.setConfig(cfgSrv);
+        WebAuth.AuthResult fall = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.8");
+        check(!fall.ok && fall.error.indexOf("нет ключей") > 0,
+                "server transport error falls back to local with honest reason");
+        // выключение ключом
+        cfgSrv.put(WebAuth.CFG_VIA_SERVER, "0");
+        javasync2.OptionsSync.setConfig(cfgSrv);
+        check(!WebAuth.viaServerEnabled(), "viaServer disabled by WebAuthViaServer:0");
+        mock.stop(0);
+        cfgSrv.remove(WebAuth.CFG_VIA_SERVER);
+        cfgSrv.remove(WebAuth.CFG_SERVER_HOST);
+        cfgSrv.remove(WebAuth.CFG_SERVER_PORT);
 
         System.out.println(failed == 0 ? "WEBAUTH TESTS PASSED" : ("WEBAUTH TESTS FAILED: " + failed));
         System.exit(failed == 0 ? 0 : 1);

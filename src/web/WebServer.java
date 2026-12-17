@@ -91,11 +91,17 @@ public class WebServer {
                     + (WebAuth.dbConfigured() ? " (" + authSummary() + ")" : ""));
             // Режим авторизации и драйвер MySQL — сразу видно в консоли,
             // чтобы «неправильный логин» диагностировался без догадок
-            WebLog.detail("AUTH", "Режим авторизации: " + (WebAuth.dbConfigured()
-                    ? "MySQL, " + authSummary() + ", драйвер: "
-                        + (WebAuth.mysqlDriver() != null ? "найден" : "НЕ НАЙДЕН (lib/MySQL)")
-                    : "локальные пользователи admin/operator (MySQL не настроена: "
-                        + WebAuth.missingAuthKeys() + ")")
+            boolean viaServer = WebAuth.viaServerEnabled()
+                    && WebAuth.serverHost(javasync2.OptionsSync.getConfig()).length() > 0;
+            WebLog.detail("AUTH", "Режим авторизации: " + (viaServer
+                    ? "через сервер приложений (" + WebAuth.serverHost(javasync2.OptionsSync.getConfig())
+                        + ":" + WebAuth.serverPort(javasync2.OptionsSync.getConfig())
+                        + "), прямое соединение с MySQL не требуется"
+                    : (WebAuth.dbConfigured()
+                        ? "MySQL, " + authSummary() + ", драйвер: "
+                            + (WebAuth.mysqlDriver() != null ? "найден" : "НЕ НАЙДЕН (lib/MySQL)")
+                        : "локальные пользователи admin/operator (MySQL не настроена: "
+                            + WebAuth.missingAuthKeys() + ")"))
                     + ", подробный лог: " + (WebLog.isVerbose() ? "включён" : "выключён"));
         } catch (IOException ex) {
             System.err.println("[WebServer] start failed on port " + port + ": " + ex);

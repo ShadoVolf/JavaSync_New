@@ -56,7 +56,8 @@ public class WebSessions {
             Boolean.valueOf(r.admin), Long.valueOf(System.currentTimeMillis()),
             r.mode, r.role == null ? "" : r.role});
         WebServer.STATUS.log("INFO", "Вход пользователя " + user + " ("
-                + ("db".equals(r.mode) ? "таблица пользователей MySQL" : "локальные пользователи")
+                + ("db".equals(r.mode) ? "таблица пользователей MySQL"
+                    : ("server".equals(r.mode) ? "через сервер приложений" : "локальные пользователи"))
                 + (r.admin ? ", Администратор)" : ")"));
         return new LoginResult(token, null);
     }

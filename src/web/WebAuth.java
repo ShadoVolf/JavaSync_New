@@ -1,9 +1,14 @@
 package web;
 
 import javasync2.OptionsSync;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.net.URLEncoder;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -66,6 +71,18 @@ public class WebAuth {
      *  задан, авторизация берёт его же — отдельная настройка не нужна. */
     public static final String FALLBACK_HOST = "MySql_Server_Main";
     public static final String FALLBACK_PORT = "MySql_Server_Main_Port";
+
+    /** Авторизация ЧЕРЕЗ СЕРВЕР приложений: клиент присылает логин/пароль
+     *  сервлету WebAuthCheck (/Main/WebAuthCheck), все таблицы читает сервер.
+     *  При недоступности сервера — откат к прямой MySQL, затем локальным. */
+    public static final String CFG_VIA_SERVER = "WebAuthViaServer";
+    public static final String CFG_SERVER_HOST = "WebAuthServerHost";
+    public static final String CFG_SERVER_PORT = "WebAuthServerPort";
+    public static final String CFG_SERVER_PATH = "WebAuthServerPath";
+    /** Хост/порт сервера по умолчанию — общий сервер приложений из Sync.config. */
+    public static final String FALLBACK_SERVER_HOST = "Application_Server_Main";
+    public static final String FALLBACK_SERVER_PORT = "Application_Server_Main_Port";
+    public static final String DEFAULT_SERVER_PATH = "/Main/WebAuthCheck";
 
     /** Значения по умолчанию (как в RocketBot). */
     public static final String DEFAULT_USERS_TABLE = "пользователи";
@@ -148,6 +165,22 @@ public class WebAuth {
                     + " (не более " + MAX_ATTEMPTS_PER_MINUTE + " в минуту)");
             return AuthResult.deny(currentMode(), "Слишком много попыток входа, подождите минуту");
         }
+        // --- 1. авторизация ЧЕРЕЗ СЕРВЕР приложений (WebAuthCheck) ---
+        if (viaServerEnabled()) {
+            AuthResult viaServer = null;
+            try {
+                viaServer = authViaServer(normUser, pass);
+            } catch (Exception ex) {
+                WebLog.detail("ERROR", "Проверка через сервер не удалась: " + ex);
+            }
+            if (viaServer != null) {
+                return viaServer;
+            }
+            WebLog.detail("AUTH", "Проверка через сервер не выполнена — откат к прямой MySQL/локальным");
+        } else {
+            WebLog.detail("AUTH", "Проверка через сервер выключена (" + CFG_VIA_SERVER + ":0)");
+        }
+        // --- 2. прямая MySQL ---
         if (dbConfigured()) {
             try {
                 WebLog.detail("AUTH", "Проверка по БД: " + dbDescribe());
@@ -184,11 +217,18 @@ public class WebAuth {
 
     /** Режим, который будет использован следующим входом (для страницы /login). */
     public static String currentMode() {
+        if (viaServerEnabled() && serverHost(OptionsSync.getConfig()).length() > 0) {
+            return "server";
+        }
         return dbConfigured() && dbRecentlyFailed() ? "local" : (dbConfigured() ? "db" : "local");
     }
 
     /** Человекочитаемое название режима для страницы входа. */
     public static String modeTitle() {
+        if (viaServerEnabled() && serverHost(OptionsSync.getConfig()).length() > 0) {
+            return "Через сервер приложений (" + serverHost(OptionsSync.getConfig())
+                    + ":" + serverPort(OptionsSync.getConfig()) + ")";
+        }
         if (dbConfigured()) {
             if (dbRecentlyFailed()) {
                 return "Таблица «пользователи» (MySQL сейчас недоступна — локальный вход)";
@@ -254,6 +294,171 @@ public class WebAuth {
         String db = str(conf.get(CFG_DATABASE), "").trim();
         String user = str(conf.get(CFG_USER), "").trim();
         return host.length() > 0 && db.length() > 0 && user.length() > 0;
+    }
+
+    // -------------------------------------- авторизация через сервер приложений
+
+    /**
+     * Включена ли авторизация через сервер приложений (WebAuthViaServer,
+     * по умолчанию 1). Без конфига — выключена (сервер не описан).
+     */
+    static boolean viaServerEnabled() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        if (conf == null) {
+            return false;
+        }
+        return !"0".equals(str(conf.get(CFG_VIA_SERVER), "1").trim());
+    }
+
+    /**
+     * Хост сервера авторизации: WebAuthServerHost, при отсутствии — активный
+     * сервер приложений клиента (OptionsSync.getServer()), при отсутствии —
+     * общий Application_Server_Main из Sync.config.
+     */
+    static String serverHost(LinkedHashMap conf) {
+        if (conf != null) {
+            String h = str(conf.get(CFG_SERVER_HOST), "").trim();
+            if (h.length() > 0) {
+                return h;
+            }
+        }
+        HashMap srv = OptionsSync.getServer();
+        if (srv != null && srv.get("IP") != null) {
+            String h = String.valueOf(srv.get("IP")).trim();
+            if (h.length() > 0) {
+                return h;
+            }
+        }
+        if (conf != null) {
+            String h = str(conf.get(FALLBACK_SERVER_HOST), "").trim();
+            if (h.length() > 0) {
+                return h;
+            }
+        }
+        return "";
+    }
+
+    /** Порт сервера авторизации: WebAuthServerPort, активный сервер,
+     *  Application_Server_Main_Port, по умолчанию 8080. */
+    static int serverPort(LinkedHashMap conf) {
+        String p = null;
+        if (conf != null) {
+            p = str(conf.get(CFG_SERVER_PORT), "").trim();
+        }
+        if (p == null || p.length() == 0 || !p.matches("[0-9]+")) {
+            HashMap srv = OptionsSync.getServer();
+            p = srv != null && srv.get("Port") != null ? String.valueOf(srv.get("Port")).trim() : "";
+        }
+        if (p == null || p.length() == 0 || !p.matches("[0-9]+")) {
+            if (conf != null) {
+                p = str(conf.get(FALLBACK_SERVER_PORT), "").trim();
+            }
+        }
+        if (p != null && p.matches("[0-9]+")) {
+            return Integer.parseInt(p);
+        }
+        return 8080;
+    }
+
+    /** Путь сервлета проверки (WebAuthServerPath, по умолчанию /Main/WebAuthCheck). */
+    static String serverPath(LinkedHashMap conf) {
+        if (conf != null) {
+            String p = str(conf.get(CFG_SERVER_PATH), "").trim();
+            if (p.length() > 0) {
+                return p.startsWith("/") ? p : "/" + p;
+            }
+        }
+        return DEFAULT_SERVER_PATH;
+    }
+
+    /** Человекочитаемое описание сервера авторизации для лога. */
+    static String serverDescribe() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        return "http://" + serverHost(conf) + ":" + serverPort(conf)
+                + serverPath(conf);
+    }
+
+    /**
+     * Авторизация через сервер приложений: POST user/password/serial на
+     * WebAuthCheck, ответ «ключ=значение&…» -> AuthResult. null — транспортная
+     * ошибка или result=error (тогда вход продолжается по прямой MySQL/локальным).
+     */
+    static AuthResult authViaServer(String normUser, String pass) {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        String host = serverHost(conf);
+        if (host.length() == 0) {
+            WebLog.detail("AUTH", "Сервер авторизации не задан (" + CFG_SERVER_HOST + "/"
+                    + FALLBACK_SERVER_HOST + ") — проверка через сервер пропущена");
+            return null;
+        }
+        int port = serverPort(conf);
+        String path = serverPath(conf);
+        String serial = WebServer.STATUS.serial == null ? "" : WebServer.STATUS.serial;
+        WebLog.detail("AUTH", "Проверка через сервер: http://" + host + ":" + port + path
+                + ", логин=" + WebLog.dump(normUser) + ", пароль: символов " + pass.length());
+        HttpURLConnection con = null;
+        try {
+            URL url = new URL("http", host, port, path);
+            con = (HttpURLConnection) url.openConnection();
+            con.setRequestMethod("POST");
+            con.setDoOutput(true);
+            con.setDoInput(true);
+            con.setUseCaches(false);
+            con.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            con.setReadTimeout(SOCKET_TIMEOUT_MS);
+            StringBuffer body = new StringBuffer();
+            body.append("user=").append(URLEncoder.encode(normUser, "UTF-8"));
+            body.append("&password=").append(URLEncoder.encode(pass, "UTF-8"));
+            if (serial.length() > 0) {
+                body.append("&serial=").append(URLEncoder.encode(serial, "UTF-8"));
+            }
+            con.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            OutputStream os = con.getOutputStream();
+            os.write(body.toString().getBytes("UTF-8"));
+            os.flush();
+            os.close();
+            int code = con.getResponseCode();
+            WebLog.detail("AUTH", "Ответ сервера: HTTP " + code);
+            if (code != 200) {
+                return null;
+            }
+            InputStream is = con.getInputStream();
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            int n;
+            while ((n = is.read(b)) > 0) {
+                buf.write(b, 0, n);
+            }
+            is.close();
+            String resp = new String(buf.toByteArray(), "UTF-8");
+            WebLog.detail("AUTH", "Ответ WebAuthCheck: " + WebLog.dump(resp));
+            Map<String, String> m = WebServer.parseForm(resp);
+            String result = m.get("result");
+            if ("ok".equals(result)) {
+                boolean admin = "1".equals(m.get("admin"));
+                String role = m.get("role");
+                WebLog.detail("AUTH", "Сервер подтвердил вход: роль «"
+                        + (role == null ? "" : role) + "», admin=" + (admin ? "1" : "0"));
+                return new AuthResult(true, admin, "server", role == null ? "" : role, null);
+            }
+            if ("deny".equals(result)) {
+                String reason = m.get("reason");
+                WebLog.detail("AUTH", "Сервер отклонил вход: " + reason);
+                return AuthResult.deny("server", reason == null || reason.length() == 0
+                        ? "Неверный логин или пароль" : reason);
+            }
+            WebLog.detail("AUTH", "Сервер вернул result=" + WebLog.dump(result)
+                    + " — откат к проверке по прямой MySQL/локальным");
+            return null;
+        } catch (Exception ex) {
+            WebLog.detail("ERROR", "Сервер авторизации недоступен (" + host + ":" + port
+                    + "): " + ex);
+            return null;
+        } finally {
+            if (con != null) {
+                con.disconnect();
+            }
+        }
     }
 
     // ------------------------------------------------- хост БД авторизации
