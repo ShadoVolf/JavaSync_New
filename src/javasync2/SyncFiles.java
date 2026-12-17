@@ -31,6 +31,7 @@ public class SyncFiles extends Sync{
 
    private void  syncFiles(){
      ClassConstants.set_Sync_Sync();
+     web.WebServer.STATUS.markCycleStart();
       if (ClassConstants.getStatus()){
        String path=OptionsPro.get("RunFileDirectory").toString();
       String serverFolder=OptionsPro.get("ServerFileDirectory").toString(); 
@@ -287,8 +288,10 @@ public class SyncFiles extends Sync{
          if (sentCount>0 || errorCount>0){
              u.SendLOG("Цикл синхронизации файлов завершен ID "+ID+" отправлено файлов "+sentCount+" ошибок "+errorCount);
          }
+         web.WebServer.STATUS.markCycleEnd(sentCount, errorCount);
      } catch (Exception ex) {
        u.SendError("Ошибка сканирования локальных файлов ID" +ID);
+       web.WebServer.STATUS.log("ERROR", "Ошибка сканирования локальных файлов ID " + ID);
        ClassConstants.setStatus(true); 
      } 
      ClassConstants.setStatus(true);

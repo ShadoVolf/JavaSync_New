@@ -1,0 +1,140 @@
+package web;
+
+import javasync2.ClassConstants;
+import javasync2.LocalRegSettings;
+import javasync2.OptionsSync;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+
+/**
+ * Живое состояние клиента синхронизации для web-интерфейса.
+ * Обновляется из циклов SyncFiles/Runs_Sync/syncSetupFiles через mark*().
+ *
+ * @author dima
+ */
+public class WebStatus {
+
+    // --- общие ---
+    public volatile long startedMs = System.currentTimeMillis();
+    public volatile String id = "";
+    public volatile String serial = "";
+    public volatile String ip = "";
+    public volatile String version = "";
+
+    // --- серверы ---
+    public volatile String serverIP = "";
+    public volatile int serverPort = 0;
+
+    // --- циклы синхронизации файлов ---
+    public volatile long lastSyncStartMs = 0;
+    public volatile long lastSyncEndMs = 0;
+    public volatile int lastSent = 0;
+    public volatile int lastErrors = 0;
+    public volatile int totalSent = 0;
+    public volatile int totalErrors = 0;
+    public volatile long totalCycles = 0;
+    public volatile String lastError = "";
+
+    // --- журнал (кольцевой буфер на 500 событий) ---
+    public final List<String[]> log = new ArrayList<String[]>() {
+        {
+            add(new String[]{"", "", ""});
+        }
+    };
+
+    public WebStatus() {
+    }
+
+    public void markCycleStart() {
+        lastSyncStartMs = System.currentTimeMillis();
+        log("INFO", "Цикл синхронизации начат");
+    }
+
+    public void markCycleEnd(int sent, int errors) {
+        lastSyncEndMs = System.currentTimeMillis();
+        lastSent = sent;
+        lastErrors = errors;
+        totalSent += sent;
+        totalErrors += errors;
+        totalCycles++;
+        log(errors > 0 ? "ERROR" : "INFO",
+                "Цикл завершён: отправлено " + sent + ", ошибок " + errors);
+        if (errors > 0 && lastError.length() == 0) {
+            lastError = "ошибок: " + errors;
+        }
+    }
+
+    public void log(String level, String message) {
+        synchronized (log) {
+            if (log.size() > 500) {
+                log.subList(0, log.size() - 500).clear();
+            }
+            log.add(new String[]{new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()), level, message});
+        }
+    }
+
+    /**
+     * Краткий статус сервера (для /api/status).
+     */
+    public HashMap toMap() {
+        HashMap m = new HashMap();
+        m.put("id", id);
+        m.put("serial", serial);
+        m.put("ip", ip);
+        m.put("version", version);
+        m.put("uptime_sec", Long.valueOf((System.currentTimeMillis() - startedMs) / 1000L));
+        m.put("server", serverIP + ":" + serverPort);
+        m.put("last_sync", lastSyncEndMs > 0 ? WebServer.fmtDateTime(lastSyncEndMs) : "");
+        m.put("last_sent", Integer.valueOf(lastSent));
+        m.put("last_errors", Integer.valueOf(lastErrors));
+        m.put("total_sent", Integer.valueOf(totalSent));
+        m.put("total_errors", Integer.valueOf(totalErrors));
+        m.put("total_cycles", Long.valueOf(totalCycles));
+        m.put("active_sessions", Integer.valueOf(WebSessions.active()));
+        return m;
+    }
+
+    /** Количество файлов в очереди (RunFileDirectory) и в архиве. */
+    public HashMap dirCounts() {
+        HashMap m = new HashMap();
+        try {
+            HashMap opts = null;
+            if (OptionsSync.getConfig() != null) {
+                opts = (HashMap) LocalRegSettings.getOptions();
+            }
+            if (opts == null) {
+                opts = ClassConstants.get_Options();
+            }
+            if (opts != null) {
+                m.put("queue", Integer.valueOf(countFiles(String.valueOf(opts.get("RunFileDirectory")))));
+                m.put("archive", Integer.valueOf(countFiles(String.valueOf(opts.get("ArchiveLocalDirectory")))));
+            }
+        } catch (Exception ex) {
+            // каталоги могут отсутствовать
+        }
+        return m;
+    }
+
+    private static int countFiles(String path) {
+        if (path == null || path.length() == 0 || "null".equals(path)) {
+            return 0;
+        }
+        File d = new File(path);
+        String[] names = d.list();
+        return names == null ? 0 : names.length;
+    }
+
+    /** Копия журнала для страницы /log. */
+    public List<String[]> logCopy() {
+        synchronized (log) {
+            return new ArrayList<String[]>(log);
+        }
+    }
+}

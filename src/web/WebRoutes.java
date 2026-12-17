@@ -1,0 +1,195 @@
+package web;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.util.Map;
+
+/**
+ * HTTP-обработчики (HttpHandler) web-интерфейса Java 1.6.
+ *
+ * @author dima
+ */
+public class WebRoutes {
+
+    private WebRoutes() {
+    }
+
+    /** Общий вывод байтов. */
+    static void out(com.sun.net.httpserver.HttpExchange t, int code, String contentType, byte[] body) throws IOException {
+        t.getResponseHeaders().set("Content-Type", contentType);
+        t.sendResponseHeaders(code, body.length == 0 ? -1 : body.length);
+        OutputStream os = t.getResponseBody();
+        os.write(body);
+        os.close();
+        t.close();
+    }
+
+    static void html(com.sun.net.httpserver.HttpExchange t, String s) throws IOException {
+        out(t, 200, "text/html; charset=utf-8", s.getBytes("UTF-8"));
+    }
+
+    static void json(com.sun.net.httpserver.HttpExchange t, String s) throws IOException {
+        out(t, 200, "application/json; charset=utf-8", s.getBytes("UTF-8"));
+    }
+
+    static void text(com.sun.net.httpserver.HttpExchange t, String s) throws IOException {
+        out(t, 200, "text/plain; charset=utf-8", s.getBytes("UTF-8"));
+    }
+
+    static void redirect(com.sun.net.httpserver.HttpExchange t, String location) throws IOException {
+        t.getResponseHeaders().set("Location", location);
+        t.sendResponseHeaders(302, -1);
+        t.close();
+    }
+
+    static void notFound(com.sun.net.httpserver.HttpExchange t) throws IOException {
+        out(t, 404, "text/plain; charset=utf-8", "Not found".getBytes("UTF-8"));
+    }
+
+    // --------------------------------------------------------------- маршруты
+
+    /** / и все GET-страницы, требующие сессии. */
+    static class RootHandler implements com.sun.net.httpserver.HttpHandler {
+
+        public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+            String path = t.getRequestURI().getPath();
+            String user = WebServer.sessionUser(t);
+            if (user == null) {
+                redirect(t, "/login");
+                return;
+            }
+            if (path.equals("/") || path.equals("/index.html")) {
+                html(t, WebHandlers.dashboard(user));
+            } else if (path.equals("/files")) {
+                Map<String, String> q = query(t);
+                String dir = q.get("dir");
+                String filter = q.get("filter");
+                int offset = 0;
+                try {
+                    offset = Integer.parseInt("0" + q.get("offset"));
+                } catch (NumberFormatException ex) {
+                    offset = 0;
+                }
+                html(t, WebHandlers.filesPage(filter, dir, offset));
+            } else if (path.equals("/config")) {
+                html(t, WebHandlers.configPage());
+            } else if (path.equals("/log")) {
+                html(t, WebHandlers.logPage());
+            } else if (path.equals("/static/style.css")) {
+                text(t, CSS.STYLE);
+            } else {
+                notFound(t);
+            }
+        }
+    }
+
+    /** GET/POST /login. */
+    static class LoginHandler implements com.sun.net.httpserver.HttpHandler {
+
+        public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+            String method = t.getRequestMethod();
+            if ("GET".equals(method)) {
+                Map<String, String> q = query(t);
+                String error = q.get("error");
+                html(t, WebHandlers.loginPage(error, q.get("next")));
+                return;
+            }
+            Map<String, String> form = WebServer.readForm(t);
+            String user = form.get("username");
+            String pass = form.get("password");
+            String next = form.get("next");
+            String token = WebSessions.login(user, pass);
+            if (token == null) {
+                redirect(t, "/login?error=" + urlEncode("Неверный логин или пароль"));
+                return;
+            }
+            if (next == null || !next.startsWith("/") || next.startsWith("//")) {
+                next = "/";
+            }
+            t.getResponseHeaders().add("Set-Cookie", WebSessions.COOKIE + "=" + token
+                    + "; Max-Age=43200; HttpOnly; Path=/");
+            redirect(t, next);
+        }
+    }
+
+    /** GET /logout. */
+    static class LogoutHandler implements com.sun.net.httpserver.HttpHandler {
+
+        public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+            String token = token(t);
+            WebSessions.drop(token);
+            t.getResponseHeaders().add("Set-Cookie", WebSessions.COOKIE + "=; Max-Age=0; Path=/");
+            redirect(t, "/login");
+        }
+    }
+
+    /** GET /api/status. */
+    static class ApiStatusHandler implements com.sun.net.httpserver.HttpHandler {
+
+        public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+            if (WebServer.sessionUser(t) == null) {
+                out(t, 401, "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}".getBytes("UTF-8"));
+                return;
+            }
+            json(t, WebHandlers.jsonStatus());
+        }
+    }
+
+    /** GET /api/health. */
+    static class ApiHealthHandler implements com.sun.net.httpserver.HttpHandler {
+
+        public void handle(com.sun.net.httpserver.HttpExchange t) throws IOException {
+            json(t, WebHandlers.jsonHealth());
+        }
+    }
+
+    // --------------------------------------------------------------- helpers
+
+    static Map<String, String> query(com.sun.net.httpserver.HttpExchange t) {
+        String q = t.getRequestURI().getRawQuery();
+        Map<String, String> map = new java.util.LinkedHashMap<String, String>();
+        if (q == null || q.length() == 0) {
+            return map;
+        }
+        String[] pairs = q.split("&");
+        for (int i = 0; i < pairs.length; i++) {
+            int eq = pairs[i].indexOf('=');
+            try {
+                if (eq > 0) {
+                    map.put(java.net.URLDecoder.decode(pairs[i].substring(0, eq), "UTF-8"),
+                            java.net.URLDecoder.decode(pairs[i].substring(eq + 1), "UTF-8"));
+                } else {
+                    map.put(java.net.URLDecoder.decode(pairs[i], "UTF-8"), "");
+                }
+            } catch (java.io.UnsupportedEncodingException ex) {
+                // UTF-8 всегда есть
+            }
+        }
+        return map;
+    }
+
+    static String token(com.sun.net.httpserver.HttpExchange t) {
+        java.util.List<String> cookies = t.getRequestHeaders().get("Cookie");
+        if (cookies == null) {
+            return null;
+        }
+        for (int i = 0; i < cookies.size(); i++) {
+            String[] kv = String.valueOf(cookies.get(i)).split(";");
+            for (int j = 0; j < kv.length; j++) {
+                String[] p = kv[j].trim().split("=");
+                if (p.length == 2 && WebSessions.COOKIE.equals(p[0])) {
+                    return p[1];
+                }
+            }
+        }
+        return null;
+    }
+
+    static String urlEncode(String s) {
+        try {
+            return java.net.URLEncoder.encode(s, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException ex) {
+            return s;
+        }
+    }
+}
