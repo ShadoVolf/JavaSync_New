@@ -9,13 +9,23 @@ import java.util.Map;
 /**
  * Монитор ресурсов ПК и процесса JavaSync2 (Java 6).
  *
- * CPU системы/процесса и память берены через com.sun.management.OperatingSystemMXBean
- * (входит в JDK 6 от Sun/Oracle). На не-Sun JVM значения будут недоступны
- * (возвращается прочерк), остальное (память JVM, диски, ОС, PID) работает везде.
+ * CPU процесса считается по getProcessCpuTime() (java.lang.management,
+ * доступен с JDK 5): дельта процессорного времени / дельта времени между
+ * снимками, нормированная на число ядер. Системный CPU и физическая RAM
+ * читаются через com.sun.management.OperatingSystemMXBean рефлексией
+ * (getSystemCpuLoad/getProcessCpuLoad появились в JDK 7,
+ * getTotalPhysicalMemorySize — в JDK 6 от Sun/Oracle; прямые вызовы в
+ * коде JDK 1.6 не компилируются). На JVM без этих методов поля получат
+ * прочерк, остальное (куча JVM, load average, диски, ОС, PID) работает
+ * везде.
  *
  * @author dima
  */
 public class WebMonitor {
+
+    /** Предыдущий снимок CPU-времени процесса (для дельты). */
+    private static long lastCpuTime = -1;
+    private static long lastWallTime = -1;
 
     private WebMonitor() {
     }
@@ -24,37 +34,54 @@ public class WebMonitor {
     public static Map snapshot() {
         Map m = new LinkedHashMap();
         try {
-            Object osBean = ManagementFactory.getOperatingSystemMXBean();
+            java.lang.management.OperatingSystemMXBean osBean =
+                    ManagementFactory.getOperatingSystemMXBean();
             double sysLoad = -1;
-            double procLoad = -1;
-            long ramTotal = -1;
-            long ramFree = -1;
-            double loadAvg = -1;
+            double ramTotal = -1;
+            double ramFree = -1;
             int cores = Runtime.getRuntime().availableProcessors();
-            if (osBean instanceof com.sun.management.OperatingSystemMXBean) {
-                com.sun.management.OperatingSystemMXBean om =
-                        (com.sun.management.OperatingSystemMXBean) osBean;
-                sysLoad = om.getSystemCpuLoad();
-                procLoad = om.getProcessCpuLoad();
-                try {
-                    ramTotal = om.getTotalPhysicalMemorySize();
-                    ramFree = om.getFreePhysicalMemorySize();
-                } catch (Throwable ignore) {
-                    // JVM без данных о RAM
-                }
+
+            // Системный CPU, RAM и CPU-время процесса — методы интерфейса
+            // com.sun.management.OperatingSystemMXBean (Sun/Oracle JDK).
+            // Класс реализации sun.management.* не public, поэтому ищем методы
+            // на public-интерфейсе, а не на getClass(); так вызов работает
+            // рефлексией на любом JDK, где интерфейс существует (JDK 6+).
+            Class sunOsBean = findInterface(osBean, "com.sun.management.OperatingSystemMXBean");
+            if (sunOsBean != null) {
+                sysLoad = callDouble(sunOsBean, osBean, "getSystemCpuLoad");
+                ramTotal = callDouble(sunOsBean, osBean, "getTotalPhysicalMemorySize");
+                ramFree = callDouble(sunOsBean, osBean, "getFreePhysicalMemorySize");
             }
-            // getSystemLoadAverage есть в java.lang.management.OperatingSystemMXBean (Java 6+)
+
+            // CPU процесса: дельта getProcessCpuTime() между снимками
+            double procLoad = -1;
+            long cpuTime = -1;
+            if (sunOsBean != null) {
+                cpuTime = (long) callDouble(sunOsBean, osBean, "getProcessCpuTime");
+            }
+            if (cpuTime >= 0) {
+                long wall = System.nanoTime();
+                if (lastCpuTime >= 0 && cpuTime >= lastCpuTime && wall > lastWallTime) {
+                    double dtCpu = cpuTime - lastCpuTime;
+                    double dtWall = wall - lastWallTime;
+                    procLoad = (dtCpu / dtWall) / cores; // доля одного ядра 0..1
+                }
+                lastCpuTime = cpuTime;
+                lastWallTime = wall;
+            }
+
+            // load average — стандартный метод java.lang.management (JDK 6+)
+            double loadAvg = -1;
             try {
-                java.lang.management.OperatingSystemMXBean lm =
-                        (java.lang.management.OperatingSystemMXBean) osBean;
-                loadAvg = lm.getSystemLoadAverage();
+                loadAvg = osBean.getSystemLoadAverage();
             } catch (Throwable ignore) {
                 // не поддерживается
             }
+
             m.put("cpu_system", pct(sysLoad));
             m.put("cpu_process", pct(procLoad));
             m.put("cpu_cores", String.valueOf(cores));
-            m.put("load_average", loadAvg < 0 ? "—" : String.valueOf(loadAvg));
+            m.put("load_average", loadAvg < 0 ? "—" : fmt2(loadAvg));
 
             // Память процесса (куча JVM)
             Runtime rt = Runtime.getRuntime();
@@ -68,7 +95,7 @@ public class WebMonitor {
             if (ramTotal > 0) {
                 m.put("ram_total_gb", gb(ramTotal));
                 m.put("ram_free_gb", gb(ramFree));
-                m.put("ram_used_pct", pct((double) (ramTotal - ramFree) / ramTotal));
+                m.put("ram_used_pct", pct((ramTotal - ramFree) / ramTotal));
             } else {
                 m.put("ram_total_gb", "—");
                 m.put("ram_free_gb", "—");
@@ -95,6 +122,59 @@ public class WebMonitor {
             m.put("error", String.valueOf(ex));
         }
         return m;
+    }
+
+    /**
+     * Ищет у бина интерфейс с заданным именем (например,
+     * com.sun.management.OperatingSystemMXBean). Возвращает null, если JVM
+     * его не реализует (например, не Sun/Oracle).
+     */
+    private static Class findInterface(Object bean, String name) {
+        Class[] all = getAllInterfaces(bean.getClass());
+        for (int i = 0; i < all.length; i++) {
+            if (all[i].getName().equals(name)) {
+                return all[i];
+            }
+        }
+        return null;
+    }
+
+    /** Все интерфейсы класса, включая унаследованные. */
+    private static Class[] getAllInterfaces(Class c) {
+        java.util.Set set = new java.util.LinkedHashSet();
+        for (Class k = c; k != null; k = k.getSuperclass()) {
+            Class[] ifaces = k.getInterfaces();
+            for (int i = 0; i < ifaces.length; i++) {
+                collectInterfaces(ifaces[i], set);
+            }
+        }
+        return (Class[]) set.toArray(new Class[set.size()]);
+    }
+
+    private static void collectInterfaces(Class c, java.util.Set set) {
+        if (set.add(c)) {
+            Class[] parents = c.getInterfaces();
+            for (int i = 0; i < parents.length; i++) {
+                collectInterfaces(parents[i], set);
+            }
+        }
+    }
+
+    /**
+     * Вызывает метод без аргументов, возвращающий double или long, через
+     * рефлексию. Возвращает -1, если метода нет или вызов не удался.
+     */
+    private static double callDouble(Class c, Object target, String method) {
+        try {
+            java.lang.reflect.Method mtd = c.getMethod(method, new Class[0]);
+            Object r = mtd.invoke(target, new Object[0]);
+            if (r instanceof Number) {
+                return ((Number) r).doubleValue();
+            }
+        } catch (Throwable ignore) {
+            // метод отсутствует в этой JVM
+        }
+        return -1;
     }
 
     private static void addDisk(Map disks, File d) {
@@ -140,7 +220,11 @@ public class WebMonitor {
         return String.format("%.1f", bytes / 1048576.0);
     }
 
-    private static String gb(long bytes) {
+    private static String gb(double bytes) {
         return String.format("%.1f", bytes / 1073741824.0);
+    }
+
+    private static String fmt2(double v) {
+        return String.format("%.2f", v);
     }
 }
