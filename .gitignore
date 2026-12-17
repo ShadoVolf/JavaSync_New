@@ -11,3 +11,6 @@ build/classes/javasync2/JavaSync2.class
 *.java
 /build
 /build
+
+# исходники web-модуля не должны молча выпадать из коммита (ловушка *.java)
+!src/**/*.java
