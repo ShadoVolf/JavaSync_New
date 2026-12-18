@@ -46,8 +46,9 @@ private final  int port;
 
     private void testRunFiles(){
       ClassConstants.set_Runs_Sync();
-             if (ClassConstants.getStatus()){
-                    ClassConstants.setStatus(false);
+             long lockId = ClassConstants.nextLockOwner();
+             if (ClassConstants.RUNS_LOCK.tryLock(lockId)){
+                    try {
                     utyl u = new utyl();
                     OptionsPro=u.LoadOptions(ID);
                     String MType=u.getMachineType(ID);
@@ -114,10 +115,18 @@ private final  int port;
                                         if (sentCount>0){
                                             u.SendLOG("Цикл синхронизации Run файлов завершен ID "+ID+" отправлено файлов "+sentCount);
                                         }
-                                     ClassConstants.setStatus(true); 
+                                     ClassConstants.setStatus(true);
                                 }
+                                finally {
+                                     //лок освобождается при любом исходе (finally
+                                     //выполняется и при прокидывании исключения);
+                                     //у Run-файлов свой лок — они не мешают файловому
+                                     ClassConstants.RUNS_LOCK.unlock(lockId);
+                                }
+                                 }
                                  else {
-                                     //runTimer(10000);
+                                     web.WebServer.STATUS.log("INFO", "Цикл Run-файлов пропущен: "
+                                             + ClassConstants.RUNS_LOCK.describe());
                                          }
        
      // System.out.println("Run Finish"); 

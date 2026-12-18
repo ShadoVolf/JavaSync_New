@@ -39,16 +39,17 @@ public class SyncFiles extends Sync{
 
    private void  syncFiles(){
      ClassConstants.set_Sync_Sync();
-     web.WebServer.STATUS.markCycleStart();
-      if (!ClassConstants.getStatus()){
-          //каждый запуск таймера пишет «Цикл начат» — объясняем,
-          //почему тело цикла не выполнялось
-          web.WebServer.STATUS.log("INFO", "Цикл пропущен: предыдущий цикл не освободил блокировку");
+     long lockId = ClassConstants.nextLockOwner();
+      if (!ClassConstants.FILES_LOCK.tryLock(lockId)){
+          //свой лок на тип цикла: долгий/зависший цикл установок или
+          //Run-файлов больше не блокирует файловый цикл
+          web.WebServer.STATUS.log("INFO", "Цикл файлов пропущен: "
+                  + ClassConstants.FILES_LOCK.describe());
           return;
       }
-      ClassConstants.setStatus(false);
       utyl u = null;
-     try {
+      try {
+       web.WebServer.STATUS.markCycleStart();
        String path=OptionsPro.get("RunFileDirectory").toString();
       String serverFolder=OptionsPro.get("ServerFileDirectory").toString();
            u= new utyl();
@@ -346,10 +347,10 @@ public class SyncFiles extends Sync{
        web.WebServer.STATUS.log("ERROR", "Ошибка сканирования локальных файлов ID " + ID + ": " + ex);
      }
      finally {
-       //блокировка освобождается при любом исходе: раньше сбой между
-       //setStatus(false) и концом метода молча блокировал все следующие
-       //циклы («Цикл начат» есть — синхронизации нет)
-       ClassConstants.setStatus(true);
+       //блокировка освобождается при любом исходе (finally выполняется и
+       //при прокидывании исключения выше); токен владельца не даёт
+       //«зависшему» потоку снять чужой лок после принудительного сброса
+       ClassConstants.FILES_LOCK.unlock(lockId);
      }
    }
 

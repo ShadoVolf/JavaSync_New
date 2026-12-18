@@ -39,12 +39,14 @@ private int time;
     private void Sync(){
 
         ClassConstants.set_Setup_Sync();
-        if (!ClassConstants.getStatus()){
-            //каждый запуск таймера объясняет, почему тело не выполнялось
-            web.WebServer.STATUS.log("INFO", "Цикл файлов установки пропущен: предыдущий цикл не освободил блокировку");
+        long lockId = ClassConstants.nextLockOwner();
+        if (!ClassConstants.SETUP_LOCK.tryLock(lockId)){
+            //свой лок на тип цикла: файловый цикл продолжается, даже если
+            //цикл установок затянулся или завис
+            web.WebServer.STATUS.log("INFO", "Цикл файлов установки пропущен: "
+                    + ClassConstants.SETUP_LOCK.describe());
             return;
         }
-          ClassConstants.setStatus(false);
           utyl u = null;
           try {
           u = new utyl();
@@ -103,8 +105,11 @@ private int time;
             
                    
         } catch (Exception ex) {
-            
-          u.SendError("Ошибка поиска файлов установки ID "+ID);
+          //причина обязательна: без неё «Ошибка поиска файлов установки»
+          //ничего не говорит (реальный случай — несовместимый ответ
+          //TestSetupFilesServlet), и цикл выглядит просто «ничего не делающим»
+          u.SendError("Ошибка поиска файлов установки ID " + ID + ": " + ex);
+          web.WebServer.STATUS.log("ERROR", "Цикл установок ID " + ID + ": ошибка в разделе настроек: " + ex);
           ClassConstants.setStatus(true);
         }
          path=OptionsPro.get("CalibratonDirectory").toString();
@@ -130,7 +135,8 @@ private int time;
                 }
                 UploadCallFiles(CallFilsData);
             } catch (Exception ex) {
-              u.SendError("Ошибка поиска файлов калибровки ID "+ID); 
+              u.SendError("Ошибка поиска файлов калибровки ID " + ID + ": " + ex);
+              web.WebServer.STATUS.log("ERROR", "Цикл установок ID " + ID + ": ошибка в разделе калибровок: " + ex);
               ClassConstants.setStatus(true);
             }
             
@@ -140,10 +146,9 @@ private int time;
           }
           }
           finally {
-              //блокировка освобождается при любом исходе: раньше сбой
-              //вне внутреннего try (например, NPE на опциях) оставлял
-              //блокировку навсегда и все следующие циклы молча пропускались
-              ClassConstants.setStatus(true);
+              //блокировка освобождается при любом исходе (finally выполняется
+              //и при прокидывании исключения выше)
+              ClassConstants.SETUP_LOCK.unlock(lockId);
           }
 
     // System.out.println("Setup Finish");

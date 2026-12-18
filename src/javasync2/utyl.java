@@ -283,20 +283,30 @@ private void ChangeServer(){
       System.out.print(Color.RED_BACKGROUND);
       System.out.print("Waiting for active server... "+String.valueOf(count*5)+" min");
       System.out.print(Color.RESET);
-        try {    
-                while (!result){
+        try {
+                //ограниченное ожидание: раньше цикл ждал бесконечно, всё это
+                //время держа блокировку своего типа; после лимита цикл
+                //прерывается и повторится при следующем срабатывании таймера
+                while (!result && count < 6){
                   result=Connection.TestServers();
+                  if (result) {
+                      break;
+                  }
                   Thread.sleep(Time*60*1000);
                   count++;
                   System.out.print(Color.RED_BACKGROUND);
-                  System.out.print("/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b");
+                  System.out.print("/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b");
                   System.out.print("Waiting for active server... "+String.valueOf(count*5)+" min");
                   System.out.print(Color.RESET);
-                }                 
+                }
               } catch (InterruptedException ex) {
-                SendError("Ошибка приостановки работы приложения");  
+                SendError("Ошибка приостановки работы приложения");
               }
-     return result;   
+      if (!result){
+          SendError("Активный сервер приложений не найден за "+String.valueOf(count*Time)
+                  +" мин ожидания — цикл прерван, повтор при следующем запуске таймера ID "+getID());
+      }
+     return result;
   }
   
   public String getID(){
