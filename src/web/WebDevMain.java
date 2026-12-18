@@ -60,6 +60,28 @@ public class WebDevMain {
             System.out.println("server not started");
             System.exit(1);
         }
+
+        //Автостарт синхронизации: как в JavaSync2.main — при запуске
+        //dev-сервера циклы должны стартовать сами, без ручного запуска
+        //из web. Раньше здесь запускался только web-сервер и статус
+        //синхронизации оставался «Остановлено» до перезапуска со страницы.
+        String syncResult;
+        try {
+            syncResult = javasync2.SyncController.start();
+        } catch (Throwable ex) {
+            syncResult = "Ошибка автостарта: " + ex;
+            System.err.println("[WebDevMain] " + syncResult);
+        }
+        //сторож автостарта: если сервер/ID/опции были недоступны при
+        //запуске — сам доинициализирует и запустит циклы (проверка раз в 30 с)
+        javasync2.SyncController.startAutoWatchdog();
+        //реальный ID программы (если получен) — вместо TEST-ID
+        String realId = javasync2.ClassConstants.get_ID();
+        if (realId != null && realId.trim().length() > 0) {
+            WebServer.STATUS.id = realId.trim();
+        }
+        WebServer.STATUS.log("INFO", "Автостарт синхронизации (dev): " + syncResult);
+
         System.out.println("server running, press Ctrl+C to stop");
         Object lock = new Object();
         synchronized (lock) {
