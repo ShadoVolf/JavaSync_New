@@ -199,14 +199,13 @@ public class SyncController {
         String runsEnabled = String.valueOf(options.get("RunsFilesSyncronization"));
         if ("1".equals(runsEnabled)) {
             try {
-                utyl u = new utyl();
-                String machineType = u.getMachineType(id);
-                if (machineType != null && !machineType.equals("8")) {
-                    runsTimer = new Timer();
-                    runsTimer.schedule(new Runs_Sync(id, serverIP, serverPort),
-                            15000, timeSec * 1000L * 10L);
-                    startedCycles++;
-                }
+                //без блокирующей проверки типа установки: new utyl() +
+                //getMachineType ходили в сеть и могли задержать старт
+                //таймеров; тело Runs_Sync само пропускает Type=8
+                runsTimer = new Timer();
+                runsTimer.schedule(new Runs_Sync(id, serverIP, serverPort),
+                        0, timeSec * 1000L * 10L);
+                startedCycles++;
             } catch (Exception ex) {
                 startError = String.valueOf(ex);
                 web.WebServer.STATUS.log("ERROR", "Запуск Runs_Sync: " + ex);
@@ -218,8 +217,10 @@ public class SyncController {
         if ("1".equals(setupEnabled)) {
             try {
                 setupTimer = new Timer();
+                //старт сразу (задержка 0): синхронизация должна начинаться
+                //при запуске программы, а не через 30 секунд
                 setupTimer.schedule(new syncSetupFiles(id, serverIP, serverPort),
-                        30000, timeSec * 1000L * 5L);
+                        0, timeSec * 1000L * 5L);
                 startedCycles++;
             } catch (Exception ex) {
                 startError = String.valueOf(ex);
@@ -230,8 +231,10 @@ public class SyncController {
         // Основной цикл файлов
         try {
             syncTimer = new Timer();
+            //старт сразу (задержка 0): первый цикл синхронизации выполняется
+            //сразу при запуске программы
             syncTimer.schedule(new SyncFiles(id, serverIP, serverPort),
-                    5000, timeSec * 1000L);
+                    0, timeSec * 1000L);
             startedCycles++;
         } catch (Exception ex) {
             syncTimer = null;

@@ -21,15 +21,25 @@ import java.util.Vector;
 public class Runs_Sync extends TimerTask{
 private  HashMap OptionsPro;
 private final  String ID;
-private final  String server;
-private final  int port;
+private  String server;
+private  int port;
     Runs_Sync (String ID,String Server,int ServerPort){
         this.ID=ID;
-        utyl u = new utyl();   
+        this.server=Server;
+        this.port=ServerPort;
+        //ленивая инициализация: конструктор задачи таймера не ходит в сеть
+        //(new utyl() + LoadOptions задерживали SyncController.start() и
+        //мешали мгновенному старту). Опции и сервер загружаются в теле
+        //цикла: LoadOptions читает кэш ClassConstants без сетевых вызовов
         HashMap s=OptionsSync.getServer();
-        server=s.get("IP").toString();
-        port=Integer.valueOf(s.get("Port").toString());
-       OptionsPro=u.LoadOptions(ID);
+        if (s!=null && s.get("IP")!=null){
+            try {
+                server=s.get("IP").toString();
+                port=Integer.parseInt(s.get("Port").toString());
+            } catch (Exception ignore) {
+                //останутся переданные значения
+            }
+        }
     }
     @Override
     public void run() {
@@ -50,6 +60,17 @@ private final  int port;
              if (ClassConstants.RUNS_LOCK.tryLock(lockId)){
                     try {
                     utyl u = new utyl();
+                    //актуальные server/port под этот цикл: если utyl при
+                    //старте сменил сервер (отказ прежнего), все отправки
+                    //Run-файлов пойдут на новый, а не на запомненный ранее
+                    HashMap s=OptionsSync.getServer();
+                    if (s!=null && s.get("IP")!=null){
+                        try {
+                            server=s.get("IP").toString();
+                            port=Integer.parseInt(s.get("Port").toString());
+                        } catch (Exception ignore) {
+                        }
+                    }
                     OptionsPro=u.LoadOptions(ID);
                     String MType=u.getMachineType(ID);
                     String Serial= OptionsSync.getConfig().get("serial#").toString();

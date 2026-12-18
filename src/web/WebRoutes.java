@@ -161,6 +161,19 @@ public class WebRoutes {
                 WebSettings.SaveResult result = WebSettings.save(values);
                 WebServer.STATUS.log(result.ok ? "INFO" : "ERROR", "Настройки: " + result.message);
                 html(t, WebHandlers.settingsPage(user, true, result, null));
+            } else if (path.equals("/logmode")) {
+                if (!"POST".equals(t.getRequestMethod())) {
+                    redirect(t, "/settings");
+                    return;
+                }
+                if (!WebSessions.isAdmin(token(t))) {
+                    out(t, 403, "text/plain; charset=utf-8", "Доступно только Администратору".getBytes("UTF-8"));
+                    return;
+                }
+                //переключение сокращённый <-> полный журнал (локально, без БД)
+                boolean nowFull = !web.WebStatus.isFullLog();
+                web.WebStatus.setFullLog(nowFull);
+                redirect(t, "/settings");
             } else if (path.equals("/sync/restart")) {
                 if (!"POST".equals(t.getRequestMethod())) {
                     redirect(t, "/settings");

@@ -47,25 +47,22 @@ public class utyl {
         ServerIP = OptionsSync.getServer().get("IP").toString();
         ServerPort = Integer.parseInt(OptionsSync.getServer().get("Port").toString());
         if (Connection.ConnectToApps(ServerIP, ServerPort)){
+             //текущий сервер не отвечает: ищем живой; если мертвы все — ждём
              if(Connection.TestServers()){
-                ProgramWait(5); 
+                ProgramWait(5);
              }
              else{
                 ChangeServer();
              }
         }
         else{
-            //в режимах local/manual выбранный сервер не меняем на «самый
-            //быстрый»: сервер задан явно (ServerSettings.json); в режиме
-            //auto — как раньше, перепроверяем и меняем на самый быстрый
-            if (ServerSettings.MODE_AUTO.equals(ServerSettings.getMode())) {
-                Connection.getFastServer(Connection.CreateServerMap(ServerIP, ServerPort));
-                if (!OptionsSync.getServer().get("IP").toString().equals(ServerIP)){
-                   ChangeServer();
-                }
-            }
+            //текущий сервер отвечает — НЕ гонимся за «самым быстрым»:
+            //раньше в режиме auto каждый цикл перепроверял AccessTime и
+            //переключал MES1<->MES2, засоряя журнал «Изменен сервер
+            //синхрогнизации» и меняя сервер во время процесса синхронизации.
+            //Смена сервера теперь только при реальном отказе текущего.
         }
-        
+
     }
 /**
  * Изменеяет текущий сервер синхронизации и заново загружает опции синхронихзации
@@ -80,8 +77,13 @@ private void ChangeServer(){
     ServerPort = Integer.parseInt(OptionsSync.getServer().get("Port").toString());
     System.out.println("\u001B[32m"+"Connection....  \u001B[34mIP "+ServerIP+"  PORT:"+ ServerPort);
     utyl.printTableOptions(ForceLoadOptions(getID()));
-    SendLOG("Изменен сервер синхрогнизации на IP " + ServerIP+"  PORT:"+ ServerPort);
-    
+    //в сокращённом журнале смена сервера не пишется в лог сервера:
+    //сообщение появлялось при каждом переключении и засоряло Sync_LOG;
+    //в полном журнале остаётся как средство диагностики
+    if (web.WebServer.STATUS.isFullLog()){
+        SendLOG("Изменен сервер синхронизации на IP " + ServerIP+"  PORT:"+ ServerPort);
+    }
+
 }
    /**
     * Возвращает список открытых окон через user32

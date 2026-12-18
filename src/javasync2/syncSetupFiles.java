@@ -42,8 +42,8 @@ private int time;
         long lockId = ClassConstants.nextLockOwner();
         if (!ClassConstants.SETUP_LOCK.tryLock(lockId)){
             //свой лок на тип цикла: файловый цикл продолжается, даже если
-            //цикл установок затянулся или завис
-            web.WebServer.STATUS.log("INFO", "Цикл файлов установки пропущен: "
+            //цикл установок затянулся или завис; повтор — не чаще раза в минуту
+            web.WebServer.STATUS.logThrottled("setup-skip", "INFO", "Цикл файлов установки пропущен: "
                     + ClassConstants.SETUP_LOCK.describe());
             return;
         }
@@ -51,6 +51,9 @@ private int time;
           try {
           u = new utyl();
           OptionsPro=u.LoadOptions(ID);
+          //M_ID лениво (раньше брался из конструктора Sync): кэш ClassConstants
+          M_ID = u.getMachineType(ID);
+          refreshServerFields();
         boolean hadFiles=false;
         LocalFileSearch find = new LocalFileSearch();
         String path=OptionsPro.get("SetupFileDirectory").toString();

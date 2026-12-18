@@ -42,17 +42,23 @@ public class SyncFiles extends Sync{
      long lockId = ClassConstants.nextLockOwner();
       if (!ClassConstants.FILES_LOCK.tryLock(lockId)){
           //свой лок на тип цикла: долгий/зависший цикл установок или
-          //Run-файлов больше не блокирует файловый цикл
-          web.WebServer.STATUS.log("INFO", "Цикл файлов пропущен: "
+          //Run-файлов больше не блокирует файловый цикл; в сокращённом
+          //журнале повтор пишется не чаще раза в минуту
+          web.WebServer.STATUS.logThrottled("files-skip", "INFO", "Цикл файлов пропущен: "
                   + ClassConstants.FILES_LOCK.describe());
           return;
       }
       utyl u = null;
       try {
        web.WebServer.STATUS.markCycleStart();
+           u= new utyl();
+          //ленивая инициализация вместо конструктора Sync: опции и
+          //server/port под этот цикл (LoadOptions/getMachineType читают
+          //кэш ClassConstants — без сети)
+          OptionsPro = u.LoadOptions(ID);
+          refreshServerFields();
        String path=OptionsPro.get("RunFileDirectory").toString();
       String serverFolder=OptionsPro.get("ServerFileDirectory").toString();
-           u= new utyl();
           LocalFileSearch search = new LocalFileSearch();
           u.setStatus(ID);
           int sentCount=0;

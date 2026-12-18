@@ -22,13 +22,41 @@ public abstract class Sync extends TimerTask {
 
     protected Sync(String ID, String Server, int ServerPort) {
         this.ID = ID;
-        utyl u = new utyl();
-
+        this.server = Server;
+        this.port = ServerPort;
+        //ленивая инициализация: конструктор задачи таймера больше не ходит
+        //в сеть (раньше new utyl() + LoadOptions + getMachineType могли
+        //задерживать SyncController.start() на десятки секунд и мешали
+        //мгновенному старту синхронизации). Опции/тип установки/сервер
+        //загружаются в теле цикла из кэша ClassConstants — после первого
+        //запуска это чистые операции без сетевых вызовов.
         HashMap s = OptionsSync.getServer();
-        server = s.get("IP").toString();
-        port = Integer.valueOf(s.get("Port").toString());
-        OptionsPro = u.LoadOptions(ID);
-        M_ID = u.getMachineType(ID);
+        if (s != null && s.get("IP") != null) {
+            try {
+                server = s.get("IP").toString();
+                port = Integer.parseInt(s.get("Port").toString());
+            } catch (Exception ignore) {
+                //останутся переданные значения
+            }
+        }
+    }
+
+    /**
+     * Актуальные server/port под текущий цикл. Вызывается в теле цикла
+     * сразу после new utyl(): если utyl при старте цикла сменил сервер
+     * (отказ прежнего), все servlet-вызовы цикла пойдут на новый сервер,
+     * а не на запомненный при создании таймера.
+     */
+    protected void refreshServerFields() {
+        try {
+            HashMap s = OptionsSync.getServer();
+            if (s != null && s.get("IP") != null) {
+                server = s.get("IP").toString();
+                port = Integer.parseInt(s.get("Port").toString());
+            }
+        } catch (Exception ignore) {
+            //остаются прежние значения — цикл отработает по ним
+        }
     }
 
     /**

@@ -421,6 +421,32 @@ public class WebHandlers {
                 + "</form></div>"
                 : "<div class=\"panel\"><div class=\"panel-head\">Синхронизация</div>" + restartInfo + "</div>";
 
+        //Панель режима журнала: сокращённый (по умолчанию) — только ошибки
+        //и фактические отправки; полный — все события циклов. Хранится
+        //локально (WebLogSettings.properties), без БД сервера.
+        boolean fullLog = web.WebStatus.isFullLog();
+        String logModePanel;
+        if (isAdmin) {
+            logModePanel = "<div class=\"panel\"><div class=\"panel-head\">Журнал событий</div>"
+                    + "<p class=\"muted\">Сокращённый журнал (по умолчанию) пишет только ошибки и фактические "
+                    + "отправки файлов. Полный журнал дополнительно пишет запуск/завершение каждого цикла "
+                    + "и смену сервера. Режим хранится локально, без БД.</p>"
+                    + "<table class=\"kv\">" + kv("Текущий режим",
+                            fullLog ? "Полный журнал" : "Сокращённый журнал") + "</table>"
+                    + "<form method=\"post\" action=\"/logmode\" class=\"filters\" style=\"margin-top:12px\">"
+                    + "<button type=\"submit\" class=\"btn btn-primary\" onclick=\"return confirm('"
+                    + (fullLog ? "Включить сокращённый журнал?" : "Включить полный журнал?")
+                    + "')\">" + (fullLog ? "Включить сокращённый журнал" : "Включить полный журнал")
+                    + "</button>"
+                    + "<a class=\"btn btn-ghost\" href=\"/log\">Открыть журнал</a>"
+                    + "</form></div>";
+        } else {
+            logModePanel = "<div class=\"panel\"><div class=\"panel-head\">Журнал событий</div>"
+                    + "<table class=\"kv\">" + kv("Текущий режим",
+                            fullLog ? "Полный журнал" : "Сокращённый журнал") + "</table>"
+                    + "<div class=\"muted\">Переключение доступно Администратору.</div></div>";
+        }
+
         String body = ""
                 + "<div class=\"page-head\"><h1>Настройки программы</h1><span class=\"muted\">хранятся в MySQL на сервере (Program_Options_Service)</span></div>\n"
                 + resultHtml + "\n"
@@ -430,7 +456,8 @@ public class WebHandlers {
                 + rows.toString()
                 + "</tbody></table></div>\n"
                 + formClose + "\n"
-                + restartPanel;
+                + restartPanel + "\n"
+                + logModePanel;
         return page("Настройки", "settings", username, body, null);
     }
 

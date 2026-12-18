@@ -28,6 +28,61 @@ public class WebStatus {
     public volatile String ip = "";
     public volatile String version = "";
 
+    /**
+     * Режим журнала: false — сокращённый (по умолчанию; только ошибки и
+     * фактические отправки, без «Цикл начат»/«Цикл завершён 0,0» и служебных
+     * сообщений), true — полный. Хранится локально (Properties-файл рядом
+     * с RegSettings.json), без БД сервера.
+     */
+    private static volatile boolean fullLog = false;
+    private static final String LOG_MODE_FILE = "WebLogSettings.properties";
+    private static final java.util.HashMap skipLastMs = new java.util.HashMap();
+
+    static {
+        try {
+            java.util.Properties p = new java.util.Properties();
+            File f = new File(LOG_MODE_FILE);
+            if (f.exists()) {
+                p.load(new java.io.FileInputStream(f));
+                fullLog = "true".equalsIgnoreCase(String.valueOf(p.getProperty("fullLog", "false")).trim());
+            }
+        } catch (Exception ignore) {
+            fullLog = false;
+        }
+    }
+
+    public static boolean isFullLog() {
+        return fullLog;
+    }
+
+    /** Переключение режима журнала из web-настроек; сохраняется локально. */
+    public static void setFullLog(boolean value) {
+        fullLog = value;
+        try {
+            java.util.Properties p = new java.util.Properties();
+            p.setProperty("fullLog", String.valueOf(value));
+            java.io.FileOutputStream out = new java.io.FileOutputStream(LOG_MODE_FILE);
+            try {
+                p.store(out, "JavaSync web log mode: fullLog=true - полный журнал");
+            } finally {
+                out.close();
+            }
+        } catch (Exception ignore) {
+            //нет прав на запись — режим действует до перезапуска программы
+        }
+        logStatic(fullLog ? "INFO" : "INFO",
+                fullLog ? "Включён ПОЛНЫЙ журнал (все события циклов)"
+                        : "Включён сокращённый журнал (только ошибки и фактические отправки)");
+    }
+
+    private static void logStatic(String level, String message) {
+        if (STATUS != null) {
+            STATUS.log(level, message);
+        } else {
+            WebLog.line(level, message);
+        }
+    }
+
     // --- серверы ---
     public volatile String serverIP = "";
     public volatile int serverPort = 0;
@@ -49,12 +104,20 @@ public class WebStatus {
         }
     };
 
+    /** Ссылка на себя для статических методов (инициализируется в WebServer). */
+    static WebStatus STATUS;
+
     public WebStatus() {
+        STATUS = this;
     }
 
     public void markCycleStart() {
+        //время старта фиксируется всегда, но запись в журнал — только
+        //в полном режиме: «Цикл начат» на каждый запуск засорял журнал
         lastSyncStartMs = System.currentTimeMillis();
-        log("INFO", "Цикл синхронизации начат");
+        if (fullLog) {
+            log("INFO", "Цикл синхронизации начат");
+        }
     }
 
     public void markCycleEnd(int sent, int errors) {
@@ -64,10 +127,45 @@ public class WebStatus {
         totalSent += sent;
         totalErrors += errors;
         totalCycles++;
-        log(errors > 0 ? "ERROR" : "INFO",
-                "Цикл завершён: отправлено " + sent + ", ошибок " + errors);
+        //в сокращённом режиме пишем итог только если есть что показать:
+        //фактические отправки или ошибки; «отправлено 0, ошибок 0» — молча
+        if (fullLog || sent > 0 || errors > 0) {
+            log(errors > 0 ? "ERROR" : "INFO",
+                    "Цикл завершён: отправлено " + sent + ", ошибок " + errors);
+        }
         if (errors > 0 && lastError.length() == 0) {
             lastError = "ошибок: " + errors;
+        }
+    }
+
+    /**
+     * Событие только для полного журнала (служебные сообщения: смена
+     * сервера и т.п.). В сокращённом режиме не пишется.
+     */
+    public void logVerbose(String level, String message) {
+        if (fullLog) {
+            log(level, message);
+        }
+    }
+
+    /**
+     * Повторяющиеся события (пропуски циклов) в сокращённом режиме
+     * пишутся не чаще раза в минуту на ключ — иначе занятый цикл
+     * засорял журнал сообщением на каждом срабатывании таймера.
+     */
+    public void logThrottled(String key, String level, String message) {
+        if (fullLog) {
+            log(level, message);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long last;
+        synchronized (skipLastMs) {
+            last = (Long) skipLastMs.get(key);
+            skipLastMs.put(key, Long.valueOf(now));
+        }
+        if (last == null || now - last.longValue() >= 60000L) {
+            log(level, message);
         }
     }
 
