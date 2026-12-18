@@ -102,12 +102,11 @@ public class SyncController {
             web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
             return lastResult;
         }
-        HashMap server = OptionsSync.getServer();
-        if (server == null) {
-            server = OptionsSync.getLocalServer();
-        }
+        //Сервер по режиму (ServerSettings.json: auto/local/manual);
+        //недоступный сервер режима заменяется автоматическим выбором
+        HashMap server = ServerSelect.apply();
         if (server == null || server.get("IP") == null || server.get("Port") == null) {
-            lastResult = "Сервер синхронизации не выбран";
+            lastResult = "Серверы приложений недоступны (проверьте Sync.config и страницу «Сервер»)";
             web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
             return lastResult;
         }

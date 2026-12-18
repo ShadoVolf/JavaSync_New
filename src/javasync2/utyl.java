@@ -55,9 +55,14 @@ public class utyl {
              }
         }
         else{
-            Connection.getFastServer(OptionsSync.getServer());
-            if (!OptionsSync.getServer().get("IP").toString().equals(ServerIP)){
-               ChangeServer(); 
+            //в режимах local/manual выбранный сервер не меняем на «самый
+            //быстрый»: сервер задан явно (ServerSettings.json); в режиме
+            //auto — как раньше, перепроверяем и меняем на самый быстрый
+            if (ServerSettings.MODE_AUTO.equals(ServerSettings.getMode())) {
+                Connection.getFastServer(Connection.CreateServerMap(ServerIP, ServerPort));
+                if (!OptionsSync.getServer().get("IP").toString().equals(ServerIP)){
+                   ChangeServer();
+                }
             }
         }
         

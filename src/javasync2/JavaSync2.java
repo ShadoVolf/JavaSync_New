@@ -114,12 +114,19 @@ public class JavaSync2 {
       Connection.printServersTable();
         ClassConstants.setStatus(true);
         TimingLog("Список серверов получен и проверен");
-      //***************************************************************************************** 
+      //*****************************************************************************************
       //**Работа************************************
-        //HashMap server=OptionsSync.getServer();
-       //тестовый сервер
-       HashMap server=OptionsSync.getLocalServer();
-        
+       //Сервер по режиму из ServerSettings.json: auto (по умолчанию, алгоритм
+       //утилиты соединения), local (тестовый, ID=1) или manual (выбранный из
+       //доступных). Недоступный сервер режима заменяется автоматическим выбором.
+       HashMap server=ServerSelect.apply();
+       if (server==null){
+         System.out.print(Color.RED);
+         System.out.print("Нет доступных серверов приложений — проверьте Sync.config (Application_Server_Main/Reserv)");
+         System.out.print(Color.RESET);
+         System.exit(1);
+       }
+
        ServerIP=server.get("IP").toString();
        ServerPort=Integer.valueOf(server.get("Port").toString());
        if (utyl.isXP()){

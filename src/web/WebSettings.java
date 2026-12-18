@@ -106,13 +106,21 @@ public class WebSettings {
         }
     }
 
-    /** Сервер синхронизации: выбранный и полный список. */
+    /**
+     * Сервер синхронизации: режим выбора (ServerSettings.json), выбранный
+     * сервер, ручной сервер и полный список доступных.
+     */
     public static Map serverInfo() {
         Map m = new HashMap();
+        m.put("mode", javasync2.ServerSettings.getMode());
+        m.put("mode_title", javasync2.ServerSelect.modeTitle());
+        m.put("mode_note", javasync2.ServerSelect.lastNote());
+        HashMap manual = javasync2.ServerSettings.getManualServer();
+        String manualKey = manual == null ? ""
+                : String.valueOf(manual.get("IP")) + ":" + String.valueOf(manual.get("Port"));
+        m.put("manual", manualKey);
+
         HashMap active = OptionsSync.getServer();
-        if (active == null) {
-            active = OptionsSync.getLocalServer();
-        }
         if (active != null) {
             m.put("ip", String.valueOf(active.get("IP")));
             m.put("port", String.valueOf(active.get("Port")));
@@ -139,6 +147,11 @@ public class WebSettings {
                 s.put("active", String.valueOf(sr.get("Active")));
                 Object at = sr.get("AccessTime");
                 s.put("access_time", at == null ? "—" : String.valueOf(at));
+                // отмечаем тестовый (ID=1) и выбранный вручную серверы
+                Object id = sr.get("ID");
+                s.put("test", id != null && "1".equals(String.valueOf(id)) ? "1" : "0");
+                String key = String.valueOf(sr.get("IP")) + ":" + String.valueOf(sr.get("Port"));
+                s.put("manual", key.equals(manualKey) ? "1" : "0");
                 list.add(s);
             }
         }

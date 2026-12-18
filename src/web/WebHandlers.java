@@ -192,33 +192,133 @@ public class WebHandlers {
 
     // ------------------------------------------------------------- / сервер
 
-    /** Страница «Сервер»: выбранный сервер, список, лог подключения. */
-    static String serverPage(String username) {
+    /**
+     * Страница «Сервер»: режим выбора (авто/локальный/ручной), выбранный
+     * сервер, список доступных, лог подключения.
+     */
+    static String serverPage(String username, boolean isAdmin, String saved, String error) {
         Map srv = WebSettings.serverInfo();
         WebStatus st = WebServer.STATUS;
         String active = String.valueOf(srv.get("ip")) + ":" + String.valueOf(srv.get("port"));
+        String mode = String.valueOf(srv.get("mode"));
+        String note = String.valueOf(srv.get("mode_note"));
+        String manualKey = String.valueOf(srv.get("manual"));
+        if ("null".equals(manualKey)) {
+            manualKey = "";
+        }
+        if ("null".equals(note)) {
+            note = "";
+        }
 
+        String resultHtml = "";
+        if (saved != null && saved.length() > 0) {
+            resultHtml = "<div class=\"alert alert-ok\">Режим сохранён (ServerSettings.json). "
+                    + WebServer.esc(String.valueOf(srv.get("mode_title")))
+                    + (note.length() > 0 ? "<br>" + WebServer.esc(note) : "") + "</div>";
+        }
+        if (error != null && error.length() > 0) {
+            resultHtml += "<div class=\"alert alert-error\">" + WebServer.esc(error) + "</div>";
+        }
+
+        // ---- список доступных серверов ----
         StringBuffer sb = new StringBuffer();
         List list = (List) srv.get("list");
         int n = 0;
-        sb.append("<table class=\"table\"><thead><tr><th>IP</th><th>Порт</th><th>Online</th><th>Активный</th><th>Время доступа</th></tr></thead><tbody>");
+        sb.append("<table class=\"table\"><thead><tr><th>IP</th><th>Порт</th><th>Online</th><th>Активный</th><th>Время доступа</th><th>Примечание</th></tr></thead><tbody>");
         if (list != null) {
             for (Iterator it = list.iterator(); it.hasNext();) {
                 Map s = (Map) it.next();
                 n++;
                 boolean online = "true".equals(String.valueOf(s.get("online"))) || "1".equals(String.valueOf(s.get("online")));
                 boolean act = "true".equals(String.valueOf(s.get("active"))) || "1".equals(String.valueOf(s.get("active")));
+                String key = String.valueOf(s.get("ip")) + ":" + String.valueOf(s.get("port"));
+                boolean isTest = "1".equals(String.valueOf(s.get("test")));
+                boolean isManual = "1".equals(String.valueOf(s.get("manual")));
+                String marks = "";
+                if (isTest) {
+                    marks += "<span class=\"badge badge-info\">тестовый (ID=1)</span> ";
+                }
+                if (isManual) {
+                    marks += "<span class=\"badge badge-info\">выбран вручную</span> ";
+                }
+                if (key.equals(active) && !"—".equals(active)) {
+                    marks += "<span class=\"badge badge-ok\">используется</span>";
+                }
                 sb.append("<tr><td>" + WebServer.esc(String.valueOf(s.get("ip"))) + "</td>")
                         .append("<td>" + WebServer.esc(String.valueOf(s.get("port"))) + "</td>")
                         .append("<td><span class=\"badge " + (online ? "badge-ok" : "badge-error") + "\">" + (online ? "Онлайн" : "Офлайн") + "</span></td>")
                         .append("<td>" + (act ? "<span class=\"badge badge-info\">выбран</span>" : "") + "</td>")
-                        .append("<td>" + WebServer.esc(String.valueOf(s.get("access_time"))) + "</td></tr>");
+                        .append("<td>" + WebServer.esc(String.valueOf(s.get("access_time"))) + "</td>")
+                        .append("<td>" + marks + "</td></tr>");
             }
         }
         if (n == 0) {
-            sb.append("<tr><td colspan=\"5\" class=\"empty\">Список серверов не загружен (получается при старте клиента)</td></tr>");
+            sb.append("<tr><td colspan=\"6\" class=\"empty\">Список серверов не загружен (получается при старте клиента от первого доступного сервера)</td></tr>");
         }
         sb.append("</tbody></table>");
+
+        // ---- панель режима выбора ----
+        String modeRows = ""
+                + kv("Режим выбора сервера", String.valueOf(srv.get("mode_title")))
+                + kv("Выбранный сервер", active)
+                + kv("Хранение настройки", "ServerSettings.json — локально, без записи в БД")
+                + (note.length() > 0
+                        ? kvHtml("Состояние режима", "<span class=\"badge badge-error\">автоматический выбор</span>")
+                        : "");
+        String noteHtml = note.length() > 0
+                ? "<div class=\"alert alert-error\">" + WebServer.esc(note) + "</div>" : "";
+
+        // варианты списка для ручного выбора (select)
+        StringBuffer manualOptions = new StringBuffer();
+        if (list != null) {
+            for (Iterator it = list.iterator(); it.hasNext();) {
+                Map s = (Map) it.next();
+                String key = String.valueOf(s.get("ip")) + ":" + String.valueOf(s.get("port"));
+                boolean online = "true".equals(String.valueOf(s.get("online"))) || "1".equals(String.valueOf(s.get("online")));
+                String sel = key.equals(manualKey) ? " selected" : "";
+                String test = "1".equals(String.valueOf(s.get("test"))) ? " — тестовый (ID=1)" : "";
+                manualOptions.append("<option value=\"" + WebServer.esc(key) + "\"" + sel + ">"
+                        + (online ? "" : "(офлайн) ") + WebServer.esc(key) + test + "</option>");
+            }
+        }
+        boolean hasList = manualOptions.length() > 0;
+
+        String modePanel;
+        if (isAdmin) {
+            String autoChk = "auto".equals(mode) ? " checked" : "";
+            String localChk = "local".equals(mode) ? " checked" : "";
+            String manualChk = "manual".equals(mode) ? " checked" : "";
+            modePanel = ""
+                    + "<div class=\"panel\"><div class=\"panel-head\">Режим выбора сервера</div>"
+                    + modeRows
+                    + "<form method=\"post\" action=\"/server/mode\">"
+                    + "<table class=\"kv\">"
+                    + "<tr><td>Режим</td><td>"
+                    + "<label class=\"mode-opt\"><input type=\"radio\" name=\"mode\" value=\"auto\"" + autoChk + "> Автоматический</label>"
+                    + "<div class=\"muted\">как в утилите соединения: первый сервер из Sync.config &rarr; список активных серверов &rarr; самый быстрый</div>"
+                    + "<label class=\"mode-opt\"><input type=\"radio\" name=\"mode\" value=\"local\"" + localChk + "> Локальный (тестовый)</label>"
+                    + "<div class=\"muted\">сервер с ID=1 из списка (текущий: " + (hasList ? "есть" : "нет в списке") + ")</div>"
+                    + "<label class=\"mode-opt\"><input type=\"radio\" name=\"mode\" value=\"manual\"" + manualChk + "> Ручной</label>"
+                    + "<div class=\"muted\">принудительный выбор сервера из доступных</div>"
+                    + "</td></tr>"
+                    + "<tr><td>Сервер для ручного режима</td><td>"
+                    + (hasList
+                            ? "<select name=\"manual\">" + manualOptions.toString() + "</select>"
+                            : "<span class=\"muted\">нет доступных серверов — список не загружен</span>")
+                    + "</td></tr>"
+                    + "</table>"
+                    + "<div class=\"filters\" style=\"margin-top:12px\">"
+                    + "<button type=\"submit\" class=\"btn btn-primary\">Применить режим</button> "
+                    + "<span class=\"muted\">при недоступности выбранного сервера программа сама переходит на автоматический выбор</span>"
+                    + "</div></form>"
+                    + "</div>";
+        } else {
+            modePanel = ""
+                    + "<div class=\"panel\"><div class=\"panel-head\">Режим выбора сервера</div>"
+                    + modeRows
+                    + "<div class=\"muted\">Смена режима доступна Администратору.</div>"
+                    + "</div>";
+        }
 
         // лог подключения: события уровня SERVER из общего журнала
         List all = st.logCopy();
@@ -232,6 +332,7 @@ public class WebHandlers {
 
         String cards = ""
                 + "<div class=\"cards\">"
+                + card(WebServer.esc(String.valueOf(srv.get("mode_title"))), "Режим выбора сервера")
                 + card(WebServer.esc(active), "Выбранный сервер")
                 + card(String.valueOf(srv.get("access_time")), "Время доступа, мс")
                 + card(st.serverPort > 0 ? "Подключён" : "Нет", "Состояние подключения")
@@ -239,7 +340,10 @@ public class WebHandlers {
 
         String body = ""
                 + "<div class=\"page-head\"><h1>Сервер синхронизации</h1><span class=\"muted\">обновляется перезагрузкой страницы</span></div>\n"
+                + resultHtml + "\n"
                 + cards + "\n"
+                + noteHtml + "\n"
+                + modePanel + "\n"
                 + "<div class=\"panel\"><div class=\"panel-head\">Доступные серверы приложений</div>" + sb.toString() + "</div>\n"
                 + "<div class=\"panel\"><div class=\"panel-head\">Лог подключения к серверу</div>"
                 + logTable(serverLog, 50)

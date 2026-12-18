@@ -48,7 +48,7 @@ public static boolean ConnectToApps(String IP, Integer Port){
  * @param Port - порт сервера
  * @return Сервер
  */
-private static HashMap CreateServerMap(String IP, Integer Port){
+static HashMap CreateServerMap(String IP, Integer Port){
     HashMap result = new HashMap();
     result.put("IP", IP);
     result.put("Port", String.valueOf(Port));
@@ -65,15 +65,21 @@ public static boolean TestServers(){
     boolean Error=false;
     HashMap server = OptionsSync.getServer();// Получаем начальный текущий сервер
         if (server==null){
-            if(OptionsSync.getServerList().isEmpty()){
+            ArrayList list=OptionsSync.getServerList();
+            if(list==null || list.isEmpty()){
                 Error = TestServers(OptionsSync.getConfig());
             }
             else {
-                for (Object row:OptionsSync.getServerList()){
+                for (Object row:list){
                     HashMap tempserver = (HashMap)row;
                     Error=ConnectToApps(tempserver.get("IP").toString(), Integer.parseInt(tempserver.get("Port").toString()));
                     if (!Error){
-                        server = getFastServer(tempserver);
+                        // начальный AccessTime — от проверенного сервера (1000 мс),
+                        // а не от самой записи списка: иначе запись сравнивается
+                        // со своим же только что измеренным временем и никогда
+                        // не выбирается
+                        server = getFastServer(CreateServerMap(tempserver.get("IP").toString(),
+                                Integer.parseInt(tempserver.get("Port").toString())));
                         break;
                     }
                 }
@@ -86,8 +92,9 @@ public static boolean TestServers(){
                     HashMap tempserver = (HashMap)row;
                     Error=ConnectToApps(tempserver.get("IP").toString(), Integer.parseInt(tempserver.get("Port").toString()));
                     if (!Error){
-                        server = getFastServer(tempserver);
-                        
+                        server = getFastServer(CreateServerMap(tempserver.get("IP").toString(),
+                                Integer.parseInt(tempserver.get("Port").toString())));
+
                         break;
                     }
                 }
@@ -120,32 +127,27 @@ public static HashMap getFastServer(HashMap server){
                       if (onl)
                       {
 //*************************************************** Для отладки  *****************************************************************
-                    
-                          if (tempserver.get("ID").toString().equals("1"))
-                          {
-                              tempserver.put("AccessTime", "0");
-                                OptionsSync.setServer(tempserver);  
-                                
-                          }
-                   
+// Выбор сервера с ID == 1 (локального тестового) убран: он назначал активным
+// тестовый сервер на всех установках. Тестовый сервер теперь выбирается явно
+// режимом «Локальный» (ServerSettings.json / страница «Сервер» web-интерфейса)
 //*******************************************************************Для работы *******************************************************
-                /*   if (tempserver.containsKey("AccessTime")){
-                           
-                       }
-                       else {
-                           tempserver.put("AccessTime", "99999");
-                       }
-                      
+                        if (tempserver.containsKey("AccessTime")){
+
+                        }
+                        else {
+                            tempserver.put("AccessTime", "99999");
+                        }
+
                          if (AccesTime>Long.valueOf(tempserver.get("AccessTime").toString()))
                           {
                                     OptionsSync.setServer(tempserver);
                                     result = tempserver;
                                     AccesTime = Long.valueOf(tempserver.get("AccessTime").toString());
                            }
-                    
-                 */
+
+
  //***************************************************************************************
-                       } 
+                       }
              }
    }
     return result;

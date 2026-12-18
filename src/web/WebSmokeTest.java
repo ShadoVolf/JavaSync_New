@@ -255,6 +255,63 @@ public class WebSmokeTest {
         check(lastResp[1] != null && decodedLoc.indexOf("Слишком много") >= 0,
                 "login rate limit after 8 attempts per minute");
 
+        // 27. Страница «Сервер»: панель режима выбора сервера
+        String serverMode = get(base + "/server", cookie);
+        check(serverMode.contains("Режим выбора сервера"), "server page has mode panel");
+        check(serverMode.contains("value=\"auto\""), "server page auto radio");
+        check(serverMode.contains("value=\"local\""), "server page local radio");
+        check(serverMode.contains("value=\"manual\""), "server page manual radio");
+        check(serverMode.contains("ServerSettings.json"), "server page mentions local storage");
+        check(serverMode.contains("Применить режим"), "server page has apply button (admin)");
+        check(serverMode.contains("Автоматический выбор"), "server page shows auto mode title");
+        // оператору смена режима недоступна
+        String opServerPage = get(base + "/server", opCookie);
+        check(opServerPage.contains("Смена режима доступна Администратору"),
+                "operator sees readonly mode note");
+
+        // 28. POST /server/mode оператором -> 403
+        int modeOp = postCode(base + "/server/mode", opCookie);
+        System.out.println("server/mode operator: " + modeOp);
+        check(modeOp == 403, "server mode change forbidden for operator");
+
+        // 29. POST /server/mode local (админ) -> сохранение в ServerSettings.json
+        Map<String, String> modeLocal = new LinkedHashMap<String, String>();
+        modeLocal.put("mode", "local");
+        String[] modeLocalResp = postFormLocation(base + "/server/mode", modeLocal, cookie);
+        System.out.println("server/mode local: " + modeLocalResp[0] + " -> " + modeLocalResp[1]);
+        check("302".equals(modeLocalResp[0]) && modeLocalResp[1].contains("/server?saved=1"),
+                "mode local saved redirect");
+        check(javasync2.ServerSettings.getFile().exists(), "ServerSettings.json written");
+        check(javasync2.ServerSettings.MODE_LOCAL.equals(javasync2.ServerSettings.getMode()),
+                "mode is local now");
+        String serverLocal = get(base + "/server?saved=1", cookie);
+        check(serverLocal.contains("Режим сохранён"), "server page shows saved alert");
+        check(serverLocal.contains("Локальный (тестовый) сервер"), "server page shows local mode");
+        // список серверов пуст -> честная пометка об автоматическом выборе
+        check(serverLocal.contains("работает автоматический выбор"),
+                "server page notes fallback to auto (no server list)");
+
+        // 30. manual без доступного сервера -> ошибка валидации
+        Map<String, String> modeManual = new LinkedHashMap<String, String>();
+        modeManual.put("mode", "manual");
+        modeManual.put("manual", "10.1.1.1:80");
+        String[] modeManualResp = postFormLocation(base + "/server/mode", modeManual, cookie);
+        System.out.println("server/mode manual bad: " + modeManualResp[0] + " -> " + modeManualResp[1]);
+        check("302".equals(modeManualResp[0]) && modeManualResp[1].contains("/server?error="),
+                "manual mode without available server rejected");
+
+        // 31. POST /server/mode auto (админ) -> режим обратно
+        Map<String, String> modeAuto = new LinkedHashMap<String, String>();
+        modeAuto.put("mode", "auto");
+        String[] modeAutoResp = postFormLocation(base + "/server/mode", modeAuto, cookie);
+        System.out.println("server/mode auto: " + modeAutoResp[0] + " -> " + modeAutoResp[1]);
+        check("302".equals(modeAutoResp[0]) && modeAutoResp[1].contains("/server?saved=1"),
+                "mode auto saved redirect");
+        check(javasync2.ServerSettings.MODE_AUTO.equals(javasync2.ServerSettings.getMode()),
+                "mode back to auto");
+        // убираем тестовый ServerSettings.json, чтобы не мешал другим запускам
+        javasync2.ServerSettings.getFile().delete();
+
         System.out.println("ALL CHECKS DONE");
         WebServer.stop();
         System.exit(0);

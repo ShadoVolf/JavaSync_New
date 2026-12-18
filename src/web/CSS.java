@@ -100,6 +100,9 @@ public class CSS {
             + ".progress-bar { height: 100%; background: var(--accent); border-radius: 4px; }\n"
             + ".opts input[type=\"text\"] { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font: inherit; background: var(--panel); color: var(--text); }\n"
             + ".opts input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }\n"
+            + ".mode-opt { display: block; padding: 6px 0; cursor: pointer; }\n"
+            + ".mode-opt input { margin-right: 8px; }\n"
+            + "select { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font: inherit; background: var(--panel); color: var(--text); max-width: 100%; }\n"
             + ".theme-toggle { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 4px 12px; cursor: pointer; font: inherit; font-size: 13px; }\n"
             + "code { font-family: Consolas, Menlo, monospace; font-size: 13px; background: var(--table-hover); padding: 2px 6px; border-radius: 4px; }\n"
             + "footer { padding: 20px; text-align: center; color: var(--muted); font-size: 12px; }\n";

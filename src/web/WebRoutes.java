@@ -2,6 +2,7 @@ package web;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 
@@ -74,7 +75,68 @@ public class WebRoutes {
             if (path.equals("/") || path.equals("/index.html")) {
                 html(t, WebHandlers.dashboard(user));
             } else if (path.equals("/server")) {
-                html(t, WebHandlers.serverPage(user));
+                Map<String, String> q = query(t);
+                html(t, WebHandlers.serverPage(user, WebSessions.isAdmin(token(t)),
+                        q.get("saved"), q.get("error")));
+            } else if (path.equals("/server/mode")) {
+                //Смена режима выбора сервера (auto/local/manual) — только админ;
+                //настройка пишется в локальный ServerSettings.json, не в БД
+                if (!"POST".equals(t.getRequestMethod())) {
+                    redirect(t, "/server");
+                    return;
+                }
+                if (!WebSessions.isAdmin(token(t))) {
+                    out(t, 403, "text/plain; charset=utf-8", "Доступно только Администратору".getBytes("UTF-8"));
+                    return;
+                }
+                Map<String, String> form = WebServer.readForm(t);
+                String mode = form.get("mode");
+                String manual = form.get("manual");
+                if (mode == null) {
+                    mode = "";
+                }
+                // manual: «IP:Port», валидируем по списку доступных серверов
+                String id = "", ip = "", port = "";
+                if (javasync2.ServerSettings.MODE_MANUAL.equals(mode)) {
+                    if (manual == null || manual.indexOf(':') < 0) {
+                        redirect(t, "/server?error=" + urlEncode(
+                                "Для ручного режима выберите сервер из доступных"));
+                        return;
+                    }
+                    String mIp = manual.substring(0, manual.indexOf(':')).trim();
+                    String mPort = manual.substring(manual.indexOf(':') + 1).trim();
+                    HashMap found = javasync2.ServerSelect.findInList(mIp, mPort);
+                    if (found == null) {
+                        redirect(t, "/server?error=" + urlEncode(
+                                "Сервер " + manual + " отсутствует в списке доступных (обновите страницу)"));
+                        return;
+                    }
+                    Object idv = found.get("ID");
+                    id = idv == null ? "" : String.valueOf(idv);
+                    ip = String.valueOf(found.get("IP"));
+                    port = String.valueOf(found.get("Port"));
+                }
+                boolean ok = javasync2.ServerSettings.save(mode, id, ip, port);
+                if (!ok) {
+                    redirect(t, "/server?error=" + urlEncode(
+                            "Не удалось записать ServerSettings.json (проверьте права на каталог программы)"));
+                    return;
+                }
+                javasync2.ServerSelect.resetCache();
+                HashMap applied = javasync2.ServerSelect.apply();
+                String note = javasync2.ServerSelect.lastNote();
+                //Если циклы синхронизации работали — перезапускаем их,
+                //чтобы они сразу пошли на выбранный сервер (иначе применится
+                //при следующем запуске)
+                if (javasync2.SyncController.isRunning()) {
+                    javasync2.SyncController.restart();
+                }
+                WebServer.STATUS.log("INFO", "Режим выбора сервера: "
+                        + javasync2.ServerSelect.modeTitle()
+                        + (applied == null ? " (серверы недоступны)" : "")
+                        + (note.length() > 0 ? " — " + note : "")
+                        + (javasync2.SyncController.isRunning() ? "; синхронизация перезапущена" : ""));
+                redirect(t, "/server?saved=1");
             } else if (path.equals("/settings")) {
                 Map<String, String> q = query(t);
                 String restart = q.get("restart"); // ok|fail — результат POST /sync/restart
