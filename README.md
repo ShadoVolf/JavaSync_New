@@ -294,9 +294,15 @@ javac -source 8 -target 8 -encoding UTF-8 -cp "lib/*" -d build/classes \
     src/javasync2/*.java src/web/*.java
 java -cp "build/classes:lib/*" web.WebSmokeTest
 java -cp "build/classes:lib/*" web.WebAuthTest
+# ServerSelectTest пишет RegSettings.json / ServerSettings.json / RegPaths.info
+# в текущий каталог — запускайте его из отдельного пустого каталога:
+mkdir -p build/testwork && cd build/testwork
+java -cp ../../build/classes:../../lib/* web.ServerSelectTest
 ```
 
-Smoke-тест (вход, страницы, права) и юнит-тест `WebAuthTest` (нормализация
+Smoke-тест (вход, страницы, права), юнит-тест `WebAuthTest` (нормализация
 логинов с пробелами, локальный вход из ключей конфига, лимит 8/мин,
 авторизация через mock-сервер WebAuthCheck, откат при недоступности сервера)
-не требуют ни MySQL, ни JDBC-драйвера.
+и `ServerSelectTest` (режимы выбора сервера, откат на автоматический выбор,
+ID программы: запрос по Serial+IP и регистрация `RegProgramID`, сохранение
+в `RegSettings.json`) не требуют ни MySQL, ни JDBC-драйвера.
