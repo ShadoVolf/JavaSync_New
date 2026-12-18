@@ -32,8 +32,9 @@ public class SyncFiles extends Sync{
             //необработанное исключение: «Циклы запущены», а циклы больше
             //не идут. Гасим всё, блокировку освобождаем.
             ClassConstants.setStatus(true);
-            System.err.println("[SyncFiles] цикл аварийно завершён: " + t);
-            web.WebServer.STATUS.log("ERROR", "Цикл синхронизации аварийно завершён: " + t);
+            System.err.println("[SyncFiles] cycle crashed: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл синхронизации аварийно завершён: " + t,
+                    "Sync cycle crashed: " + t);
         }
     }
 
@@ -74,7 +75,7 @@ public class SyncFiles extends Sync{
           
          if (FirstRun){
              FirstRun=false;
-             JavaSync2.TimingLog("Начало поиска локальных файлов");
+             JavaSync2.TimingLog("Start scanning local files");
          }
          Vector files=search.findall(path,OptionsPro.get("Filtr").toString(),ID);
          //видимость: что нашлось, что пропущено. Раньше «файл в каталоге
@@ -86,7 +87,11 @@ public class SyncFiles extends Sync{
              web.WebServer.STATUS.log("INFO", "Цикл " + ID + ": в " + path + " файлов " + inDirCount
                      + ", найдено по фильтру «" + OptionsPro.get("Filtr").toString() + "»: " + files.size()
                      + (search.LockedFiles.isEmpty() ? ""
-                         : ", заблокированы установкой (не открылись для чтения): " + search.LockedFiles));
+                         : ", заблокированы установкой (не открылись для чтения): " + search.LockedFiles),
+                     "Cycle " + ID + ": " + path + " has " + inDirCount + " files, "
+                     + files.size() + " match filter '" + OptionsPro.get("Filtr").toString() + "'"
+                     + (search.LockedFiles.isEmpty() ? ""
+                         : ", locked by the installation (could not be opened for reading): " + search.LockedFiles));
          }
          boolean testrun = false;
          if  (OptionsSync.getConfig().get("Equipment").toString().equals("KH7700")){
@@ -136,14 +141,18 @@ public class SyncFiles extends Sync{
              //сервер не ответил на проверку новых файлов — раньше это
              //пропускалось полностью и молча, файл «висел» в очереди
              errorCount++;
-             System.err.println("[SyncFiles] сервер не ответил на isNew — файлы не обработаны, повтор в следующем цикле");
+             System.err.println("[SyncFiles] server did not respond to isNew - files not processed, retry in next cycle");
              web.WebServer.STATUS.log("ERROR", "Цикл " + ID + ": сервер " + server + ":" + port
-                     + " не ответил на проверку новых файлов (isNew) — файлы не обработаны, повтор в следующем цикле");
+                     + " не ответил на проверку новых файлов (isNew) — файлы не обработаны, повтор в следующем цикле",
+                     "Cycle " + ID + ": server " + server + ":" + port
+                     + " did not respond to isNew - files not processed, retry in next cycle");
              testFiles = new Vector();
          }
          else if (testFiles.isEmpty()){
              web.WebServer.STATUS.log("INFO", "Цикл " + ID + ": сервер вернул пустой результат проверки isNew для "
-                     + files.size() + " файлов");
+                     + files.size() + " файлов",
+                     "Cycle " + ID + ": server returned empty isNew result for "
+                     + files.size() + " files");
          }
          if (Config.get("Equipment").toString().equals("KH2200")){ // Если установка 2200 то проверяем наличие для каждого файла замера файла RPT и его доступность для чтения
              Vector testFiles_Clear= new Vector();
@@ -316,10 +325,12 @@ public class SyncFiles extends Sync{
                         //файл есть в БД, но удалить локально не удалось —
                         //раньше это молча пропускалось и файл «висел» в очереди
                         errorCount++;
-                        System.err.println("[SyncFiles] не удалось удалить обработанный файл "
-                                + testFile.get("FileName").toString() + " (занят или архив недоступен)");
+                        System.err.println("[SyncFiles] failed to delete processed file "
+                                + testFile.get("FileName").toString() + " (locked or archive unavailable)");
                         web.WebServer.STATUS.log("ERROR", "Цикл " + ID + ": файл " + testFile.get("FileName").toString()
-                                + " есть в БД, но не удалось удалить локально (занят или архив недоступен)");
+                                + " есть в БД, но не удалось удалить локально (занят или архив недоступен)",
+                                "Cycle " + ID + ": file " + testFile.get("FileName").toString()
+                                + " is in the DB but could not be deleted locally (locked or archive unavailable)");
                     }
 
                }
@@ -350,7 +361,8 @@ public class SyncFiles extends Sync{
        if (u!=null){
          u.SendError("Ошибка сканирования локальных файлов ID " + ID + " " + ex.getMessage());
        }
-       web.WebServer.STATUS.log("ERROR", "Ошибка сканирования локальных файлов ID " + ID + ": " + ex);
+       web.WebServer.STATUS.log("ERROR", "Ошибка сканирования локальных файлов ID " + ID + ": " + ex,
+               "Local file scan error ID " + ID + ": " + ex);
      }
      finally {
        //блокировка освобождается при любом исходе (finally выполняется и

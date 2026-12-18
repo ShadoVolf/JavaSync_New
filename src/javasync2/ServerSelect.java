@@ -120,7 +120,7 @@ public class ServerSelect {
             }
             Connection.TestServers(safe);
         } catch (Throwable ex) {
-            System.err.println("[ServerSelect] Проверка серверов приложений не удалась: " + ex);
+            System.err.println("[ServerSelect] Application server check failed: " + ex);
         }
     }
 
@@ -177,6 +177,21 @@ public class ServerSelect {
             return "Ручной выбор (" + manualTitle() + ")";
         }
         return "Автоматический выбор";
+    }
+
+    /**
+     * modeTitle на английском — для консольного лога (страница «Сервер»
+     * и журнал web показывают modeTitle на русском).
+     */
+    public static String modeTitleEn() {
+        String mode = ServerSettings.getMode();
+        if (ServerSettings.MODE_LOCAL.equals(mode)) {
+            return "Local (test) server";
+        }
+        if (ServerSettings.MODE_MANUAL.equals(mode)) {
+            return "Manual selection (" + manualTitle() + ")";
+        }
+        return "Automatic selection";
     }
 
     /** Ручной сервер из настроек в виде IP:Port ("—" если не задан). */

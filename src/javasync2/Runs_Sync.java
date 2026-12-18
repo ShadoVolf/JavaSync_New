@@ -49,8 +49,9 @@ private  int port;
             //java.util.Timer умирает навсегда, если задача бросила
             //необработанное исключение — гасим всё, блокировку освобождаем
             ClassConstants.setStatus(true);
-            System.err.println("[Runs_Sync] цикл аварийно завершён: " + t);
-            web.WebServer.STATUS.log("ERROR", "Цикл Run-файлов аварийно завершён: " + t);
+            System.err.println("[Runs_Sync] cycle crashed: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл Run-файлов аварийно завершён: " + t,
+                    "Run-files cycle crashed: " + t);
         }
     }
 
@@ -147,7 +148,8 @@ private  int port;
                                  }
                                  else {
                                      web.WebServer.STATUS.log("INFO", "Цикл Run-файлов пропущен: "
-                                             + ClassConstants.RUNS_LOCK.describe());
+                                             + ClassConstants.RUNS_LOCK.describe(),
+                                             "Run-files cycle skipped: " + ClassConstants.RUNS_LOCK.describeEn());
                                          }
        
      // System.out.println("Run Finish"); 

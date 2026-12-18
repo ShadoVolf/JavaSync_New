@@ -137,7 +137,7 @@ public class ServerSettings {
             writer.flush();
             result = true;
         } catch (Exception ex) {
-            System.err.println("[ServerSettings] Ошибка сохранения " + FILE_NAME + ": " + ex.getMessage());
+            System.err.println("[ServerSettings] Failed to save " + FILE_NAME + ": " + ex.getMessage());
         } finally {
             if (writer != null) {
                 try {
@@ -185,7 +185,7 @@ public class ServerSettings {
                 }
                 data = parseObject(sb.toString());
             } catch (Exception ex) {
-                System.err.println("[ServerSettings] Ошибка чтения " + FILE_NAME + ": " + ex.getMessage());
+                System.err.println("[ServerSettings] Failed to read " + FILE_NAME + ": " + ex.getMessage());
                 data = new HashMap();
             } finally {
                 if (reader != null) {

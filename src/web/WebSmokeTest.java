@@ -115,7 +115,8 @@ public class WebSmokeTest {
         check(badCookie == null, "wrong password rejected");
 
         // 12. server page
-        WebServer.STATUS.log("SERVER", "Выбран сервер синхронизации 192.168.0.1:8081");
+        WebServer.STATUS.log("SERVER", "Выбран сервер синхронизации 192.168.0.1:8081",
+                "Sync server selected: 192.168.0.1:8081");
         String serverPage = get(base + "/server", cookie);
         check(serverPage.contains("Сервер синхронизации"), "server page title");
         check(serverPage.contains("Лог подключения"), "server page has connection log");
@@ -231,10 +232,10 @@ public class WebSmokeTest {
         // логин должен дойти до проверки в исходном виде (U+041F = «П»)
         check(consoleLog.indexOf("\\u041F\\u0440\\u043E\\u043A\\u043E\\u0444\\u044C\\u0435\\u0432") >= 0,
                 "console log shows cyrillic login as code points");
-        check(consoleLog.indexOf("POST-тело") >= 0
+        check(consoleLog.indexOf("POST body (") >= 0
                         && consoleLog.indexOf("password=***") >= 0,
                 "console log shows raw body with masked password");
-        check(consoleLog.indexOf("Вход отклонён") >= 0,
+        check(consoleLog.indexOf("Login rejected") >= 0,
                 "console log shows deny decision");
         check(consoleLog.indexOf("password=admin") < 0,
                 "console log does not leak password value");

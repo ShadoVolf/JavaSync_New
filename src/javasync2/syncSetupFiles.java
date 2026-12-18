@@ -31,8 +31,9 @@ private int time;
             //java.util.Timer умирает навсегда, если задача бросила
             //необработанное исключение — гасим всё, блокировку освобождаем
             ClassConstants.setStatus(true);
-            System.err.println("[syncSetupFiles] цикл аварийно завершён: " + t);
-            web.WebServer.STATUS.log("ERROR", "Цикл файлов установки аварийно завершён: " + t);
+            System.err.println("[syncSetupFiles] cycle crashed: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл файлов установки аварийно завершён: " + t,
+                    "Setup files cycle crashed: " + t);
         }
     }
 
@@ -112,7 +113,8 @@ private int time;
           //ничего не говорит (реальный случай — несовместимый ответ
           //TestSetupFilesServlet), и цикл выглядит просто «ничего не делающим»
           u.SendError("Ошибка поиска файлов установки ID " + ID + ": " + ex);
-          web.WebServer.STATUS.log("ERROR", "Цикл установок ID " + ID + ": ошибка в разделе настроек: " + ex);
+          web.WebServer.STATUS.log("ERROR", "Цикл установок ID " + ID + ": ошибка в разделе настроек: " + ex,
+                  "Setup cycle ID " + ID + ": error in settings section: " + ex);
           ClassConstants.setStatus(true);
         }
          path=OptionsPro.get("CalibratonDirectory").toString();
@@ -139,7 +141,8 @@ private int time;
                 UploadCallFiles(CallFilsData);
             } catch (Exception ex) {
               u.SendError("Ошибка поиска файлов калибровки ID " + ID + ": " + ex);
-              web.WebServer.STATUS.log("ERROR", "Цикл установок ID " + ID + ": ошибка в разделе калибровок: " + ex);
+              web.WebServer.STATUS.log("ERROR", "Цикл установок ID " + ID + ": ошибка в разделе калибровок: " + ex,
+                      "Setup cycle ID " + ID + ": error in calibrations section: " + ex);
               ClassConstants.setStatus(true);
             }
             

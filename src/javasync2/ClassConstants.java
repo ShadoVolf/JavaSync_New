@@ -56,10 +56,12 @@ public class ClassConstants {
                 if (heldMs < stuckTimeoutMs()) {
                     return false;
                 }
-                System.err.println("[CycleLock:" + name + "] цикл держит блокировку "
-                        + (heldMs / 60000) + " мин без результата (завис?) — принудительный сброс");
+                System.err.println("[CycleLock:" + name + "] cycle holds the lock "
+                        + (heldMs / 60000) + " min without result (stuck?) - force reset");
                 web.WebServer.STATUS.log("ERROR", "Цикл «" + name + "» держит блокировку "
-                        + (heldMs / 1000) + " с без результата (завис?) — блокировка сброшена принудительно");
+                        + (heldMs / 1000) + " с без результата (завис?) — блокировка сброшена принудительно",
+                        "Cycle '" + name + "' holds the lock "
+                        + (heldMs / 1000) + " s without result (stuck?) - lock force reset");
             }
             held = true;
             this.owner = owner;
@@ -81,6 +83,14 @@ public class ClassConstants {
                 return "блокировка свободна";
             }
             return "предыдущий цикл выполняется " + ((System.currentTimeMillis() - takenMs) / 1000) + " с";
+        }
+
+        /** describe() на английском — для консольного лога. */
+        public synchronized String describeEn() {
+            if (!held) {
+                return "lock is free";
+            }
+            return "previous cycle still running for " + ((System.currentTimeMillis() - takenMs) / 1000) + " s";
         }
 
         private static long stuckTimeoutMs() {

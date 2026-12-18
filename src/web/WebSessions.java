@@ -58,7 +58,11 @@ public class WebSessions {
         WebServer.STATUS.log("INFO", "Вход пользователя " + user + " ("
                 + ("db".equals(r.mode) ? "таблица пользователей MySQL"
                     : ("server".equals(r.mode) ? "через сервер приложений" : "локальные пользователи"))
-                + (r.admin ? ", Администратор)" : ")"));
+                + (r.admin ? ", Администратор)" : ")"),
+                "User login " + user + " ("
+                + ("db".equals(r.mode) ? "MySQL user table"
+                    : ("server".equals(r.mode) ? "via application server" : "local users"))
+                + (r.admin ? ", Administrator)" : ")"));
         return new LoginResult(token, null);
     }
 

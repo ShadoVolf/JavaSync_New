@@ -29,11 +29,11 @@ public class WebDevMain {
         try {
             LinkedHashMap file = ConfigUtils.ReadConfig.Read("Sync", "");
             conf.putAll(file);
-            System.out.println("[WebDevMain] Sync.config загружен: " + path
-                    + " (ключей: " + file.size() + ")");
+            System.out.println("[WebDevMain] Sync.config loaded: " + path
+                    + " (keys: " + file.size() + ")");
         } catch (Exception ex) {
-            System.out.println("[WebDevMain] Sync.config не прочитан (" + ex
-                    + ") — работают только встроенные настройки dev-режима");
+            System.out.println("[WebDevMain] Sync.config not read (" + ex
+                    + ") - only built-in dev-mode settings are active");
         }
         conf.put(WebServer.PARAM_ENABLED, "1");
         Object port = conf.get(WebServer.PARAM_PORT);
@@ -80,7 +80,8 @@ public class WebDevMain {
         if (realId != null && realId.trim().length() > 0) {
             WebServer.STATUS.id = realId.trim();
         }
-        WebServer.STATUS.log("INFO", "Автостарт синхронизации (dev): " + syncResult);
+        WebServer.STATUS.log("INFO", "Автостарт синхронизации (dev): " + syncResult,
+                "Sync autostart (dev): " + javasync2.SyncController.lastResultEn());
 
         System.out.println("server running, press Ctrl+C to stop");
         Object lock = new Object();

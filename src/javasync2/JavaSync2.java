@@ -108,12 +108,12 @@ public class JavaSync2 {
       } catch (IOException ex) {
           Logger.getLogger(JavaSync2.class.getName()).log(Level.SEVERE, null, ex);
       }
-      TimingLog("Конфигурация загружена");
+      TimingLog("Configuration loaded");
    if (!Config.get("Serial#").toString().contains("###")){   // Проверяем установлен ли серийный номер в конфигурационом файле
       Connection.TestServers(Config);
       Connection.printServersTable();
         ClassConstants.setStatus(true);
-        TimingLog("Список серверов получен и проверен");
+        TimingLog("Server list received and checked");
       //*****************************************************************************************
       //**Работа************************************
        //Сервер по режиму из ServerSettings.json: auto (по умолчанию, алгоритм
@@ -125,8 +125,8 @@ public class JavaSync2 {
        //выходом — раньше программа завершалась сразу и синхронизация
        //не запускалась до ручного повторного запуска
        for (int bootAttempt = 2; bootAttempt <= 4 && server==null; bootAttempt++){
-           System.out.println("Нет доступных серверов приложений (попытка "
-                   + (bootAttempt - 1) + " из 4), повтор через 15 с...");
+           System.out.println("No application servers available (attempt "
+                   + (bootAttempt - 1) + " of 4), retry in 15 s...");
            try {
                Thread.sleep(15000L);
            } catch (InterruptedException ie) {
@@ -137,7 +137,7 @@ public class JavaSync2 {
        }
        if (server==null){
          System.out.print(Color.RED);
-         System.out.print("Нет доступных серверов приложений — проверьте Sync.config (Application_Server_Main/Reserv)");
+         System.out.print("No application servers available - check Sync.config (Application_Server_Main/Reserv)");
          System.out.print(Color.RESET);
          System.exit(1);
        }
@@ -153,7 +153,7 @@ public class JavaSync2 {
         
        utyl u = new utyl();
         ID=u.getID();
-        TimingLog("ID программы получен "+ID);
+        TimingLog("Program ID received "+ID);
         //**Проверяем наличие файла с настройками
         File Op_file = new File("RegPaths.info");
         
@@ -176,7 +176,7 @@ public class JavaSync2 {
             }
             
         }
-        TimingLog("Проверка локального файла опций завершена");
+        TimingLog("Local options file check done");
         Serial=OptionsSync.getConfig().get("Serial#").toString();
        //Загружаем опции программы один раз: по ним определяются AutoUpdate и Timing_ON
         HashMap PreOptions = u.LoadOptions(ID);
@@ -192,7 +192,7 @@ public class JavaSync2 {
                 AutoUpdateEnabled = false;
             }
         }
-        TimingLog("Опции программы загружены (AutoUpdate=" + (AutoUpdateEnabled ? "1" : "0") + ")");
+        TimingLog("Program options loaded (AutoUpdate=" + (AutoUpdateEnabled ? "1" : "0") + ")");
         // Один лог при старте (async) — дублирующие SendLOG/SendError убраны,
         // чтобы не плодить 4× ~21 с запросов к медленным Log/Error servlet'ам
         u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial
@@ -205,18 +205,18 @@ public class JavaSync2 {
         else {
           System.out.println("\u001B[32mUpdate...");  
         }
-        TimingLog("Запущена проверка обновлений");
+        TimingLog("Update check started");
         try {
         Update up_1 = new Update(ID, "HTTP",ServerIP,ServerPort); 
         ArrayList update_list =up_1.getFilesList(utyl.getIPLocal());//Получаем список файлов для обновления
-        TimingLog("getFilesList завершён");
+        TimingLog("getFilesList done");
         update_list = up_1.getFilesINF(update_list);
-        TimingLog("getFilesINF завершён");
+        TimingLog("getFilesINF done");
         utyl.printTableUpdateFilesList(update_list);
         ArrayList files = up_1.getFilesUpdated(update_list, utyl.getIPLocal());
-        TimingLog("getFilesUpdated завершён");
+        TimingLog("getFilesUpdated done");
         ArrayList out =up_1.SaveUpdatedFiles(files);
-        TimingLog("SaveUpdatedFiles завершён");
+        TimingLog("SaveUpdatedFiles done");
        
         if (out.size()>0){
           CSV.write(out, "Update.info");  
@@ -236,7 +236,7 @@ public class JavaSync2 {
            //Сервер недоступен - проверка обновления пропущена, работаем с локальными настройками
            System.err.println("Update check skipped: "+ex.getClass().getSimpleName()+": "+ex.getMessage());
         }
-        TimingLog("Проверка обновлений завершена");
+        TimingLog("Update check done");
         }
         else {
             //Автообновление отключено - удаляем старый файл обновления если есть
@@ -245,7 +245,7 @@ public class JavaSync2 {
             if (rf_old.exists()){
                 rf_old.delete();
             }
-            TimingLog("Проверка обновлений пропущена (AutoUpdate=0)");
+            TimingLog("Update check skipped (AutoUpdate=0)");
         }
 
         if(utyl.isXP()){
@@ -256,9 +256,9 @@ public class JavaSync2 {
         }
         
         
-        TimingLog("Перед LoadOptions (OptionsPro)");
+        TimingLog("Before LoadOptions (OptionsPro)");
         OptionsPro=u.LoadOptions(ID);
-        TimingLog("После LoadOptions (OptionsPro)");
+        TimingLog("After LoadOptions (OptionsPro)");
         if (OptionsPro!=null){
          //Обновляем локальный JSON файл настроек регистрации
          LocalRegSettings.save(ID, Serial, utyl.getIPLocal(), "JavaSync2", OptionsPro);
@@ -274,7 +274,7 @@ public class JavaSync2 {
         //перезапустит циклы при смене активного сервера (таймеры держат
         //адрес на момент создания)
         SyncController.startAutoWatchdog();
-        TimingLog("Таймеры синхронизации запущены: " + syncResult);
+        TimingLog("Sync timers started: " + SyncController.lastResultEn());
 
         //Web-интерфейс: состояние клиента для страниц /, /files, /config, /log
         web.WebServer.STATUS.id = ID;
@@ -285,7 +285,9 @@ public class JavaSync2 {
         web.WebServer.STATUS.version = web.WebServer.appVersion();
         web.WebServer.start();
         web.WebServer.STATUS.log("INFO", "Клиент синхронизации запущен, web-интерфейс "
-                + (web.WebServer.started ? "активен" : "отключён (WebEnabled != 1 в Sync.config)"));
+                + (web.WebServer.started ? "активен" : "отключён (WebEnabled != 1 в Sync.config)"),
+                "Sync client started, web UI "
+                + (web.WebServer.started ? "active" : "disabled (WebEnabled != 1 in Sync.config)"));
 
        /* Timer a_timer = new Timer();
         AccidentTimer ac = new AccidentTimer();

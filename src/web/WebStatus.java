@@ -182,6 +182,22 @@ public class WebStatus {
     }
 
     /**
+     * Событие журнала с отдельным текстом консольной строки: журнал
+     * (страница «Журнал») хранит message — на русском, а в консоль
+     * печатается consoleMessage — на английском. Консольный лог ведётся
+     * на английском, журнал web-интерфейса остаётся на русском.
+     */
+    public void log(String level, String message, String consoleMessage) {
+        synchronized (log) {
+            if (log.size() > 500) {
+                log.subList(0, log.size() - 500).clear();
+            }
+            log.add(new String[]{new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()), level, message});
+        }
+        WebLog.line(level, consoleMessage);
+    }
+
+    /**
      * Краткий статус сервера (для /api/status).
      */
     public HashMap toMap() {

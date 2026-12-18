@@ -87,25 +87,26 @@ public class WebServer {
             INSTANCE = server;
             started = true;
             System.out.println("[WebServer] started on port " + port + " (http://" + utyl.getIPLocal() + ":" + port + "/)");
-            WebServer.STATUS.log("SERVER", "Вход в web-интерфейс: " + WebAuth.modeTitle());
+            WebServer.STATUS.log("SERVER", "Вход в web-интерфейс: " + WebAuth.modeTitle(),
+                    "Web UI login: " + WebAuth.modeTitleEn());
             // Режим авторизации — сразу видно в консоли,
             // чтобы «неправильный логин» диагностировался без догадок
             boolean viaServer = WebAuth.viaServerEnabled()
                     && WebAuth.serverHost(javasync2.OptionsSync.getConfig()).length() > 0;
-            WebLog.detail("AUTH", "Режим авторизации: " + (viaServer
-                    ? "через сервер приложений (" + WebAuth.serverHost(javasync2.OptionsSync.getConfig())
+            WebLog.detail("AUTH", "Auth mode: " + (viaServer
+                    ? "via application server (" + WebAuth.serverHost(javasync2.OptionsSync.getConfig())
                         + ":" + WebAuth.serverPort(javasync2.OptionsSync.getConfig())
                         + WebAuth.serverPath(javasync2.OptionsSync.getConfig())
-                        + "), прямое соединение с MySQL не используется"
-                    : "локальный вход " + WebAuth.localLoginsTitle()
-                        + " (" + WebAuth.missingAuthKeys() + ")")
-                    + ", подробный лог: " + (WebLog.isVerbose() ? "включён" : "выключён"));
+                        + "), direct MySQL connection is not used"
+                    : "local login " + WebAuth.localLoginsTitle()
+                        + " (" + WebAuth.missingAuthKeysEn() + ")")
+                    + ", verbose log: " + (WebLog.isVerbose() ? "on" : "off"));
             // ключи прежнего прямого подключения к MySQL в Sync.config больше
             // не читаются — сообщаем об этом один раз при старте
             String legacy = WebAuth.legacyMysqlKeysPresent(conf);
             if (legacy.length() > 0) {
-                WebLog.detail("AUTH", "Прямое соединение с MySQL больше не используется —"
-                        + " ключи " + legacy + " в Sync.config игнорируются");
+                WebLog.detail("AUTH", "Direct MySQL connection is no longer used -"
+                        + " keys " + legacy + " in Sync.config are ignored");
             }
         } catch (IOException ex) {
             System.err.println("[WebServer] start failed on port " + port + ": " + ex);
@@ -165,7 +166,7 @@ public class WebServer {
         String body = new String(bos.toByteArray(), "UTF-8");
         //Подробный лог запроса: тело в том виде, как его прислал браузер
         //(значение пароля скрыто), — видно реальное %XX-кодирование логина
-        WebLog.detail("HTTP", "POST-тело (" + bos.size() + " байт): "
+        WebLog.detail("HTTP", "POST body (" + bos.size() + " bytes): "
                 + WebLog.dump(maskFormPassword(body)));
         return parseForm(body);
     }

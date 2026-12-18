@@ -326,10 +326,12 @@ private void ChangeServer(){
        temp.put("Serial", Serial);
       //Запрос ID программы на сервер: /Main/getProgramID с серийным
       //номером установки и её IP-адресом (не 127.0.0.1)
-      System.out.println("[getID] Запрос ID программы: сервер " + ServerIP + ":" + ServerPort
-              + " (/Main/getProgramID), серийный номер " + Serial + ", IP " + getIPLocal());
+      System.out.println("[getID] Program ID request: server " + ServerIP + ":" + ServerPort
+              + " (/Main/getProgramID), serial " + Serial + ", IP " + getIPLocal());
       web.WebServer.STATUS.log("INFO", "Запрос ID программы: сервер " + ServerIP + ":" + ServerPort
-              + " (getProgramID), серийный номер " + Serial + ", IP " + getIPLocal());
+              + " (getProgramID), серийный номер " + Serial + ", IP " + getIPLocal(),
+              "Program ID request: server " + ServerIP + ":" + ServerPort
+              + " (getProgramID), serial " + Serial + ", IP " + getIPLocal());
       long t0 = System.currentTimeMillis();
       Object te = Send.Data(temp,"getProgramID", ServerIP, ServerPort);
       long dt = System.currentTimeMillis() - t0;
@@ -337,9 +339,11 @@ private void ChangeServer(){
       if (te!=null)
         {
           ID=te.toString();
-          System.out.println("[getID] Сервер вернул ID программы " + ID);
+          System.out.println("[getID] Server returned program ID " + ID);
           web.WebServer.STATUS.log("INFO", "ID программы получен от сервера: " + ID
-                  + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")");
+                  + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")",
+                  "Program ID received from server: " + ID
+                  + " (serial " + Serial + ", IP " + getIPLocal() + ")");
           OptionsSync.setStatusID("Work");
         }
       else 
@@ -354,36 +358,42 @@ private void ChangeServer(){
                 ClassConstants.set_Options(SavedOptions);
             }
             OptionsSync.setStatusID("Work");
-            System.err.println("[getID] Сервер недоступен. Регистрация восстановлена из локального файла "
-                    +LocalRegSettings.FILE_NAME+" ID "+ID+" Серийный номер "+Serial+" IP "+getIPLocal());
+            System.err.println("[getID] Server unavailable. Registration restored from local file "
+                    +LocalRegSettings.FILE_NAME+" ID "+ID+" Serial "+Serial+" IP "+getIPLocal());
             web.WebServer.STATUS.log("INFO", "ID программы " + ID + " восстановлен из локального "
-                    +LocalRegSettings.FILE_NAME+" (сервер недоступен, серийный номер "+Serial+")");
+                    +LocalRegSettings.FILE_NAME+" (сервер недоступен, серийный номер "+Serial+")",
+                    "Program ID " + ID + " restored from local "
+                    + LocalRegSettings.FILE_NAME + " (server unavailable, serial " + Serial + ")");
             ClassConstants.set_ID(ID);
             return ID;
         }
         //Локальных настроек нет - выполняем регистрацию на сервере
         //(RegProgramID: серийный номер + IP установки)
         temp.put("Serial", Serial);
-         System.out.println("[getID] Программа не зарегистрирована — регистрация на сервере "
-                 + ServerIP + ":" + ServerPort + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")");
+         System.out.println("[getID] Program not registered - registering on server "
+                 + ServerIP + ":" + ServerPort + " (serial " + Serial + ", IP " + getIPLocal() + ")");
          web.WebServer.STATUS.log("INFO", "Регистрация программы на сервере " + ServerIP + ":" + ServerPort
-                 + " (RegProgramID): серийный номер " + Serial + ", IP " + getIPLocal());
+                 + " (RegProgramID): серийный номер " + Serial + ", IP " + getIPLocal(),
+                 "Registering program on server " + ServerIP + ":" + ServerPort
+                 + " (RegProgramID): serial " + Serial + ", IP " + getIPLocal());
          long tReg = System.currentTimeMillis();
          Object tt=Send.Data(temp,"RegProgramID", ServerIP, ServerPort);
          long dtReg = System.currentTimeMillis() - tReg;
          JavaSync2.TimingLog("RegProgramID (" + dtReg + " ms) → " + (tt != null ? tt.toString() : "null"));
          if (tt!=null){
            ID=tt.toString();
-           System.out.println("[getID] Программа зарегистрирована, ID " + ID);
+           System.out.println("[getID] Program registered, ID " + ID);
            web.WebServer.STATUS.log("INFO", "Программа зарегистрирована на сервере, ID " + ID
-                   + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")");
+                   + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")",
+                   "Program registered on server, ID " + ID
+                   + " (serial " + Serial + ", IP " + getIPLocal() + ")");
          }
          else {
            //Регистрация не удалась (сеть недоступна). Сообщения в БД не отправляем,
            //чтобы не вызвать рекурсию getID -> SendError -> getID
-           System.err.println("[getID] Ошибка регистрации на сервере "+ServerIP+":"+ServerPort
-                   +" IP "+getIPLocal()+" Серийный номер "+Serial+". Локальный файл настроек "
-                   +LocalRegSettings.FILE_NAME+" не найден");
+           System.err.println("[getID] Registration error on server "+ServerIP+":"+ServerPort
+                   +" IP "+getIPLocal()+" Serial "+Serial+". Local settings file "
+                   +LocalRegSettings.FILE_NAME+" not found");
            ClassConstants.set_ID("");
            return "";
          }
@@ -539,7 +549,7 @@ private void ChangeServer(){
           JavaSync2.TimingLog("LoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
       } else {
           JavaSync2.applyTimingFromOptions(data);
-          JavaSync2.TimingLog("LoadOptions из кэша ClassConstants");
+          JavaSync2.TimingLog("LoadOptions from ClassConstants cache");
       }
       return data;
   }
@@ -627,7 +637,7 @@ private void ChangeServer(){
      }
      f = res.equals("True");
       if (!f){
-          System.err.println("[setStatus] Не удалось обновить статус online в program_status ID "+ID+" Ответ сервера: "+(tt==null?"нет соединения":res));
+          System.err.println("[setStatus] Failed to update online status in program_status ID "+ID+" Server response: "+(tt==null?"no connection":res));
       }
       return f;
   }
@@ -653,7 +663,7 @@ private void ChangeServer(){
               SendError("Не возможно определить тип установки ID " +getID());   
          }
      } else {
-         JavaSync2.TimingLog("getMachine из кэша ClassConstants");
+         JavaSync2.TimingLog("getMachine from ClassConstants cache");
      }
      return result;
  }
@@ -715,7 +725,7 @@ private void ChangeServer(){
             }
             g.delete();
             if (g.exists()){
-                System.err.println("[utyl.deleteFileMask] файл занят, не удалён (повтор в следующем цикле): "+joinPath(path,file));
+                System.err.println("[utyl.deleteFileMask] file is locked, not deleted (retry in next cycle): "+joinPath(path,file));
             }
         }
         }

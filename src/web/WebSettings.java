@@ -95,13 +95,16 @@ public class WebSettings {
             boolean ok = u.UpdateOptions(id, data);
             if (ok) {
                 u.ForceLoadOptions(id); // обновляем кэш, чтобы страницы видели новые значения
-                WebServer.STATUS.log("INFO", "Настройки сохранены на сервер (" + changed + " полей)");
+                WebServer.STATUS.log("INFO", "Настройки сохранены на сервер (" + changed + " полей)",
+                        "Settings saved to server (" + changed + " fields)");
                 return new SaveResult(true, "Сохранено на сервер (" + changed + " полей)");
             }
-            WebServer.STATUS.log("ERROR", "Ошибка сохранения настроек: сервер вернул False");
+            WebServer.STATUS.log("ERROR", "Ошибка сохранения настроек: сервер вернул False",
+                    "Settings save error: server returned False");
             return new SaveResult(false, "Сервер отклонил обновление (UpdateOptions = False)");
         } catch (Exception ex) {
-            WebServer.STATUS.log("ERROR", "Ошибка сохранения настроек: " + ex);
+            WebServer.STATUS.log("ERROR", "Ошибка сохранения настроек: " + ex,
+                    "Settings save error: " + ex);
             return new SaveResult(false, "Ошибка: " + ex);
         }
     }

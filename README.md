@@ -143,6 +143,19 @@
       SyncController.start() и сторож автостарта, регистрация создаёт
       локальный RegSettings.json, а в web-статусе виден реальный ID
       программы вместо TEST-ID.
+14. **Консольный лог — на английском, журнал web — на русском**:
+    - все прямые консольные выводы (System.out/err, TimingLog, [getID],
+      [SyncFiles], [CycleLock], [WebDevMain], [AUTH]/[WEB] detail-строки)
+      переведены на английский;
+    - события журнала в консоль дублируются английским текстом:
+      WebStatus.log получил перегрузку log(level, message, consoleMessage)
+      — журнал (страница «Журнал») хранит русский текст, в консоль
+      печатается английский; для динамических сообщений у start()/restart()
+      есть английский близнец lastResultEn();
+    - текстовые помощники получили английские варианты для консоли:
+      WebAuth.modeTitleEn()/missingAuthKeysEn(), ServerSelect.modeTitleEn(),
+      CycleLock.describeEn(); данные таблиц и серверные значения
+      (настройки, имена файлов, роли) остаются как есть.
 
 ## Настройка авторизации (Sync.config)
 

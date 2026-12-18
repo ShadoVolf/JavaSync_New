@@ -66,7 +66,7 @@ public class CompressFile {
          String files[] = f.list(new FileMask(mask));
          if (files == null) {
              //каталог недоступен — раньше NPE молча убивал поток таймера
-             System.err.println("[CompressFile] каталог недоступен: " + path);
+             System.err.println("[CompressFile] directory not accessible: " + path);
              return false;
          }
          boolean allDeleted = true;
@@ -74,7 +74,7 @@ public class CompressFile {
             File g = new File(utyl.joinPath(path, file));
             if (!g.delete() && g.exists()) {
                 allDeleted = false;
-                System.err.println("[CompressFile] файл занят, не удалён: " + utyl.joinPath(path, file));
+                System.err.println("[CompressFile] file is locked, not deleted: " + utyl.joinPath(path, file));
             }
         }
         //честный результат: true, только если было что удалять и всё

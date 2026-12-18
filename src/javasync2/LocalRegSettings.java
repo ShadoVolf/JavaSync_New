@@ -110,7 +110,7 @@ public class LocalRegSettings {
             writer.flush();
             result = true;
         } catch (Exception ex) {
-            System.err.println("[LocalRegSettings] Ошибка сохранения локальных настроек " + FILE_NAME + ": " + ex.getMessage());
+            System.err.println("[LocalRegSettings] Failed to save local settings " + FILE_NAME + ": " + ex.getMessage());
         } finally {
             if (writer != null) {
                 try {
@@ -171,7 +171,7 @@ public class LocalRegSettings {
                 }
                 data = parseObject(sb.toString());
             } catch (Exception ex) {
-                System.err.println("[LocalRegSettings] Ошибка чтения локальных настроек " + FILE_NAME + ": " + ex.getMessage());
+                System.err.println("[LocalRegSettings] Failed to read local settings " + FILE_NAME + ": " + ex.getMessage());
                 data = new HashMap();
             } finally {
                 if (reader != null) {

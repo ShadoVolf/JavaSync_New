@@ -119,8 +119,8 @@ public class WebAuth {
      */
     public static AuthResult login(String user, String pass, String ip) {
         if (user == null || pass == null || pass.length() == 0) {
-            WebLog.detail("AUTH", "Отказ ещё до проверки: "
-                    + (user == null ? "логин не передан" : "пароль пустой/не передан"));
+            WebLog.detail("AUTH", "Rejected before check: "
+                    + (user == null ? "login not provided" : "password empty/not provided"));
             return AuthResult.deny("local", "Неверный логин или пароль");
         }
         // нормализация логина: неразрывные пробелы -> обычные, схлопывание
@@ -128,15 +128,15 @@ public class WebAuth {
         // сохраняет внутренний пробел)
         String normUser = normalizeLogin(user);
         if (normUser.length() == 0) {
-            WebLog.detail("AUTH", "Отказ ещё до проверки: логин из одних пробелов");
+            WebLog.detail("AUTH", "Rejected before check: login is whitespace only");
             return AuthResult.deny("local", "Неверный логин или пароль");
         }
-        WebLog.detail("AUTH", "Проверка логина: введён " + WebLog.dump(user)
-                + " -> нормализован " + WebLog.dump(normUser)
-                + " (ключ сравнения " + WebLog.dump(loginKey(normUser)) + ")");
+        WebLog.detail("AUTH", "Login check: entered " + WebLog.dump(user)
+                + " -> normalized " + WebLog.dump(normUser)
+                + " (comparison key " + WebLog.dump(loginKey(normUser)) + ")");
         if (!loginAllowed(ip)) {
-            WebLog.detail("AUTH", "Отказ: превышен лимит попыток входа с IP " + ip
-                    + " (не более " + MAX_ATTEMPTS_PER_MINUTE + " в минуту)");
+            WebLog.detail("AUTH", "Rejected: login attempt limit exceeded for IP " + ip
+                    + " (max " + MAX_ATTEMPTS_PER_MINUTE + " per minute)");
             return AuthResult.deny(currentMode(), "Слишком много попыток входа, подождите минуту");
         }
         // --- 1. авторизация ЧЕРЕЗ СЕРВЕР приложений (WebAuthCheck) ---
@@ -145,19 +145,19 @@ public class WebAuth {
             try {
                 viaServer = authViaServer(normUser, pass);
             } catch (Exception ex) {
-                WebLog.detail("ERROR", "Проверка через сервер не удалась: " + ex);
+                WebLog.detail("ERROR", "Server-side check failed: " + ex);
             }
             if (viaServer != null && viaServer.ok) {
                 return viaServer;
             }
             WebLog.detail("AUTH", viaServer == null
-                    ? "Проверка через сервер не выполнена — откат к локальным пользователям"
-                    : "Сервер отклонил логин — проверяется локальный вход ("
+                    ? "Server-side check not performed - falling back to local users"
+                    : "Server rejected the login - checking local login ("
                         + localLoginsTitle() + ")");
         } else {
-            String why = missingAuthKeys();
-            WebLog.detail("AUTH", "Проверка через сервер пропущена ("
-                    + (why.length() == 0 ? "сервер не настроен" : why) + ")");
+            String why = missingAuthKeysEn();
+            WebLog.detail("AUTH", "Server-side check skipped ("
+                    + (why.length() == 0 ? "server not configured" : why) + ")");
         }
         // --- 2. локальные пользователи: работают всегда, когда сервер не
         // подтвердил вход (недоступен, вернул deny или не настроен) ---
@@ -194,6 +194,18 @@ public class WebAuth {
     }
 
     /**
+     * Тот же текст режима входа на английском — для консольного лога
+     * (консоль ведётся на английском, страницы web — на русском).
+     */
+    public static String modeTitleEn() {
+        if (viaServerEnabled() && serverHost(OptionsSync.getConfig()).length() > 0) {
+            return "via application server (" + serverHost(OptionsSync.getConfig())
+                    + ":" + serverPort(OptionsSync.getConfig()) + ")";
+        }
+        return "local users (" + localLoginsTitle() + ")";
+    }
+
+    /**
      * Что именно мешает проверке через сервер приложений — для честного
      * сообщения в консоли и на странице входа. Пустая строка — настроено.
      */
@@ -214,6 +226,31 @@ public class WebAuth {
             }
             return "серверы приложений из Sync.config не ответили ("
                     + FALLBACK_SERVER_HOST + " и " + RESERVE_SERVER_HOST + ")";
+        }
+        return "";
+    }
+
+    /**
+     * missingAuthKeys на английском — для консольного лога; страницы
+     * web показывают missingAuthKeys на русском.
+     */
+    static String missingAuthKeysEn() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        if (conf == null) {
+            return "Sync.config not loaded (empty configuration)";
+        }
+        if ("0".equals(str(conf.get(CFG_ENABLED), "1").trim())) {
+            return CFG_ENABLED + ":0 — external authorization disabled";
+        }
+        if ("0".equals(str(conf.get(CFG_VIA_SERVER), "1").trim())) {
+            return CFG_VIA_SERVER + ":0 — application-server check disabled";
+        }
+        if (serverHost(conf).length() == 0) {
+            if (conf.get(FALLBACK_SERVER_HOST) == null) {
+                return "no application servers in Sync.config (" + FALLBACK_SERVER_HOST + ")";
+            }
+            return "application servers from Sync.config did not respond ("
+                    + FALLBACK_SERVER_HOST + " and " + RESERVE_SERVER_HOST + ")";
         }
         return "";
     }
@@ -273,8 +310,8 @@ public class WebAuth {
         String mainPort = String.valueOf(conf.get(FALLBACK_SERVER_PORT)).trim();
         if (!mainPort.matches("[0-9]+")) {
             resolveFailed = true;
-            WebLog.detail("AUTH", "Ключ " + FALLBACK_SERVER_PORT + " = "
-                    + WebLog.dump(mainPort) + " не является числом — выбор сервера пропущен");
+            WebLog.detail("AUTH", "Key " + FALLBACK_SERVER_PORT + " = "
+                    + WebLog.dump(mainPort) + " is not a number - server selection skipped");
             return;
         }
         boolean error;
@@ -285,19 +322,19 @@ public class WebAuth {
             String first = String.valueOf(conf.get(FALLBACK_SERVER_HOST));
             String second = conf.get(RESERVE_SERVER_HOST) == null
                     ? "(не задан)" : String.valueOf(conf.get(RESERVE_SERVER_HOST));
-            WebLog.detail("AUTH", "Активный сервер не определён — выбор по алгоритму"
-                    + " утилиты соединения: сначала " + first + ":"
+            WebLog.detail("AUTH", "Active server not set - selecting by the algorithm"
+                    + " of the connection utility: first " + first + ":"
                     + str(conf.get(FALLBACK_SERVER_PORT), "8080")
-                    + ", при неудаче — " + second);
+                    + ", on failure - " + second);
             error = runTestServers(conf);
         }
         HashMap srv = OptionsSync.getServer();
         resolveFailed = error || srv == null;
         if (resolveFailed) {
-            WebLog.detail("AUTH", "Серверы приложений из Sync.config не ответили"
-                    + " (первый и второй) — вход через сервер временно недоступен");
+            WebLog.detail("AUTH", "Application servers from Sync.config did not respond"
+                    + " (main and reserve) - server-based login is temporarily unavailable");
         } else {
-            WebLog.detail("AUTH", "Активный сервер приложений: "
+            WebLog.detail("AUTH", "Active application server: "
                     + srv.get("IP") + ":" + srv.get("Port"));
         }
     }
@@ -314,7 +351,7 @@ public class WebAuth {
         try {
             return javasync2.Connection.TestServers();
         } catch (Throwable ex) {
-            WebLog.detail("ERROR", "Проверка серверов приложений не удалась: " + ex);
+            WebLog.detail("ERROR", "Application server check failed: " + ex);
             return true;
         }
     }
@@ -336,7 +373,7 @@ public class WebAuth {
             }
             return javasync2.Connection.TestServers(safe);
         } catch (Throwable ex) {
-            WebLog.detail("ERROR", "Проверка серверов приложений не удалась: " + ex);
+            WebLog.detail("ERROR", "Application server check failed: " + ex);
             return true;
         }
     }
@@ -438,9 +475,9 @@ public class WebAuth {
         LinkedHashMap conf = OptionsSync.getConfig();
         String host = serverHost(conf);
         if (host.length() == 0) {
-            WebLog.detail("AUTH", "Сервер авторизации не определён ("
-                    + CFG_SERVER_HOST + " / серверы приложений из Sync.config)"
-                    + " — проверка через сервер пропущена");
+            WebLog.detail("AUTH", "Auth server not set ("
+                    + CFG_SERVER_HOST + " / application servers from Sync.config)"
+                    + " - server-side check skipped");
             return null;
         }
         int port = serverPort(conf);
@@ -467,7 +504,7 @@ public class WebAuth {
         if (newHost.equals(host) && newPort == port) {
             return null; // активный не сменился — повторять на том же адресе смысла нет
         }
-        WebLog.detail("AUTH", "Повтор проверки через сервер на активном "
+        WebLog.detail("AUTH", "Retrying server-side check on active "
                 + newHost + ":" + newPort);
         return postWebAuthCheck(newHost, newPort, path, normUser, pass);
     }
@@ -477,8 +514,8 @@ public class WebAuth {
     private static AuthResult postWebAuthCheck(String host, int port, String path,
             String normUser, String pass) {
         String serial = WebServer.STATUS.serial == null ? "" : WebServer.STATUS.serial;
-        WebLog.detail("AUTH", "Проверка через сервер: http://" + host + ":" + port + path
-                + ", логин=" + WebLog.dump(normUser) + ", пароль: символов " + pass.length());
+        WebLog.detail("AUTH", "Server-side check: http://" + host + ":" + port + path
+                + ", login=" + WebLog.dump(normUser) + ", password chars: " + pass.length());
         HttpURLConnection con = null;
         try {
             URL url = new URL("http", host, port, path);
@@ -501,7 +538,7 @@ public class WebAuth {
             os.flush();
             os.close();
             int code = con.getResponseCode();
-            WebLog.detail("AUTH", "Ответ сервера: HTTP " + code);
+            WebLog.detail("AUTH", "Server response: HTTP " + code);
             if (code != 200) {
                 serverFailReason = "HTTP " + code;
                 return null;
@@ -515,31 +552,31 @@ public class WebAuth {
             }
             is.close();
             String resp = new String(buf.toByteArray(), "UTF-8");
-            WebLog.detail("AUTH", "Ответ WebAuthCheck: " + WebLog.dump(resp));
+            WebLog.detail("AUTH", "WebAuthCheck response: " + WebLog.dump(resp));
             Map<String, String> m = WebServer.parseForm(resp);
             String result = m.get("result");
             if ("ok".equals(result)) {
                 serverFailReason = "";
                 boolean admin = "1".equals(m.get("admin"));
                 String role = m.get("role");
-                WebLog.detail("AUTH", "Сервер подтвердил вход: роль «"
-                        + (role == null ? "" : role) + "», admin=" + (admin ? "1" : "0"));
+                WebLog.detail("AUTH", "Server confirmed login: role '"
+                        + (role == null ? "" : role) + "', admin=" + (admin ? "1" : "0"));
                 return new AuthResult(true, admin, "server", role == null ? "" : role, null);
             }
             if ("deny".equals(result)) {
                 serverFailReason = "";
                 String reason = m.get("reason");
-                WebLog.detail("AUTH", "Сервер отклонил вход: " + reason);
+                WebLog.detail("AUTH", "Server rejected login: " + reason);
                 return AuthResult.deny("server", reason == null || reason.length() == 0
                         ? "Неверный логин или пароль" : reason);
             }
             serverFailReason = "сервер вернул result=" + (result == null ? "" : result);
-            WebLog.detail("AUTH", "Сервер вернул result=" + WebLog.dump(result)
-                    + " — откат к проверке по локальным пользователям");
+            WebLog.detail("AUTH", "Server returned result=" + WebLog.dump(result)
+                    + " - falling back to local users check");
             return null;
         } catch (Exception ex) {
             serverFailReason = String.valueOf(ex);
-            WebLog.detail("ERROR", "Сервер авторизации недоступен (" + host + ":" + port
+            WebLog.detail("ERROR", "Auth server unavailable (" + host + ":" + port
                     + "): " + ex);
             return null;
         } finally {
@@ -654,13 +691,13 @@ public class WebAuth {
         for (int i = 0; i < users.length; i++) {
             if (users[i][0].equals(user) && users[i][1].equals(pass)) {
                 boolean adm = "1".equals(users[i][2]);
-                WebLog.detail("AUTH", "Локальный вход выполнен: " + users[i][0]);
+                WebLog.detail("AUTH", "Local login OK: " + users[i][0]);
                 return new AuthResult(true, adm, "local",
                         adm ? "Локальный администратор" : "Локальный оператор", null);
             }
         }
-        WebLog.detail("AUTH", "Локальный вход не подошёл: логин " + WebLog.dump(user)
-                + " не является локальным (" + localLoginsTitle() + ")");
+        WebLog.detail("AUTH", "Local login did not match: login " + WebLog.dump(user)
+                + " is not a local one (" + localLoginsTitle() + ")");
         return AuthResult.deny("local", "Неверный логин или пароль");
     }
 

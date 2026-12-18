@@ -29,6 +29,8 @@ public class SyncController {
     private static Timer setupTimer;
 
     private static volatile boolean running = false;
+    /** Английский близнец lastResult для консольного лога. */
+    private static String lastResultEn = "";
     private static volatile long lastStartMs = 0;
     private static volatile long lastStopMs = 0;
     private static volatile long lastRestartMs = 0;
@@ -75,6 +77,15 @@ public class SyncController {
     }
 
     /**
+     * Результат последнего запуска/перезапуска на английском — для
+     * консольного лога (журнал web и страницы показывают lastResult
+     * на русском).
+     */
+    public static String lastResultEn() {
+        return lastResultEn;
+    }
+
+    /**
      * Останавливает все циклы синхронизации. Возвращает true, если что-то
      * было запущено и остановлено.
      */
@@ -89,7 +100,8 @@ public class SyncController {
         running = false;
         lastStopMs = System.currentTimeMillis();
         if (wasRunning) {
-            web.WebServer.STATUS.log("INFO", "Циклы синхронизации остановлены");
+            web.WebServer.STATUS.log("INFO", "Циклы синхронизации остановлены",
+                    "Sync cycles stopped");
         }
         return wasRunning;
     }
@@ -114,14 +126,16 @@ public class SyncController {
             ServerSelect.apply();
         }
         if (OptionsSync.getServer() == null) {
-            web.WebServer.STATUS.log("ERROR", "Получение ID программы: серверы приложений недоступны");
+            web.WebServer.STATUS.log("ERROR", "Получение ID программы: серверы приложений недоступны",
+                    "Program ID retrieval: application servers unavailable");
             return "";
         }
         try {
             id = new utyl().getID();
         } catch (Throwable ex) {
-            web.WebServer.STATUS.log("ERROR", "Получение ID программы: " + ex);
-            System.err.println("[SyncController] Получение ID программы: " + ex);
+            web.WebServer.STATUS.log("ERROR", "Получение ID программы: " + ex,
+                    "Program ID retrieval: " + ex);
+            System.err.println("[SyncController] Program ID retrieval: " + ex);
         }
         return id == null ? "" : id;
     }
@@ -140,7 +154,9 @@ public class SyncController {
         HashMap server = ServerSelect.apply();
         if (server == null || server.get("IP") == null || server.get("Port") == null) {
             lastResult = "Серверы приложений недоступны (проверьте Sync.config и страницу «Сервер»)";
-            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+        lastResultEn = "Application servers unavailable (check Sync.config and the Server page)";
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult,
+                    "Sync start: " + lastResultEn);
             return lastResult;
         }
         //ID программы: как в JavaSync2.main (старая версия) — запрос серверу
@@ -150,7 +166,9 @@ public class SyncController {
         String id = obtainID();
         if (id == null || id.length() == 0) {
             lastResult = "Клиент не зарегистрирован (ID программы неизвестен)";
-            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+        lastResultEn = "Client is not registered (program ID unknown)";
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult,
+                    "Sync start: " + lastResultEn);
             return lastResult;
         }
         String serverIP = String.valueOf(server.get("IP"));
@@ -180,7 +198,9 @@ public class SyncController {
         }
         if (options == null || options.isEmpty()) {
             lastResult = "Опции не загружены (сервер недоступен, локального файла нет)";
-            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+        lastResultEn = "Options not loaded (server unavailable, no local file)";
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult,
+                    "Sync start: " + lastResultEn);
             return lastResult;
         }
 
@@ -217,7 +237,8 @@ public class SyncController {
                 startedCycles++;
             } catch (Exception ex) {
                 startError = String.valueOf(ex);
-                web.WebServer.STATUS.log("ERROR", "Запуск Runs_Sync: " + ex);
+                web.WebServer.STATUS.log("ERROR", "Запуск Runs_Sync: " + ex,
+                        "Runs_Sync start: " + ex);
             }
         }
 
@@ -233,7 +254,8 @@ public class SyncController {
                 startedCycles++;
             } catch (Exception ex) {
                 startError = String.valueOf(ex);
-                web.WebServer.STATUS.log("ERROR", "Запуск syncSetupFiles: " + ex);
+                web.WebServer.STATUS.log("ERROR", "Запуск syncSetupFiles: " + ex,
+                        "syncSetupFiles start: " + ex);
             }
         }
 
@@ -248,7 +270,8 @@ public class SyncController {
         } catch (Exception ex) {
             syncTimer = null;
             startError = String.valueOf(ex);
-            web.WebServer.STATUS.log("ERROR", "Запуск SyncFiles: " + ex);
+            web.WebServer.STATUS.log("ERROR", "Запуск SyncFiles: " + ex,
+                    "SyncFiles start: " + ex);
         }
 
         if (startedCycles == 0) {
@@ -258,7 +281,10 @@ public class SyncController {
             running = false;
             lastResult = "Циклы синхронизации не запущены"
                     + (startError.length() > 0 ? " (" + startError + ")" : "");
-            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+            lastResultEn = "Sync cycles not started"
+                    + (startError.length() > 0 ? " (" + startError + ")" : "");
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult,
+                    "Sync start: " + lastResultEn);
             return lastResult;
         }
 
@@ -267,9 +293,12 @@ public class SyncController {
         web.WebServer.STATUS.serverIP = serverIP;
         web.WebServer.STATUS.serverPort = serverPort;
         lastResult = "Запущено циклов: " + startedCycles + " (интервал " + timeSec + " с)";
+        lastResultEn = startedCycles + " cycles started (interval " + timeSec + " s)";
         web.WebServer.STATUS.log("INFO", "Циклы синхронизации запущены: "
                 + startedCycles + " таймеров, интервал " + timeSec + " с, сервер "
-                + serverIP + ":" + serverPort);
+                + serverIP + ":" + serverPort,
+                "Sync cycles started: " + startedCycles + " timers, interval "
+                + timeSec + " s, server " + serverIP + ":" + serverPort);
         return lastResult;
     }
 
@@ -290,14 +319,18 @@ public class SyncController {
         String id = obtainID();
         if (id == null || id.length() == 0) {
             lastResult = "Клиент не зарегистрирован (ID программы неизвестен)";
-            web.WebServer.STATUS.log("ERROR", "Перезапуск синхронизации: " + lastResult);
+        lastResultEn = "Client is not registered (program ID unknown)";
+            web.WebServer.STATUS.log("ERROR", "Перезапуск синхронизации: " + lastResult,
+                    "Sync restart: " + lastResultEn);
             return lastResult;
         }
         // перечитываем опции с сервера — страница «Настройки» сохраняет их туда же
         HashMap fresh = refreshOptions(id);
         if (fresh == null || fresh.isEmpty()) {
             lastResult = "Сервер не отдал опции — перезапуск с локальными настройками";
-            web.WebServer.STATUS.log("ERROR", "Перезапуск: " + lastResult);
+            lastResultEn = "Server returned no options — restarting with local settings";
+            web.WebServer.STATUS.log("ERROR", "Перезапуск: " + lastResult,
+                    "Restart: " + lastResultEn);
             // продолжаем с локальными (start() сам возьмёт LocalRegSettings)
         } else {
             lastResult = "Опции перечитаны с сервера";
@@ -327,11 +360,12 @@ public class SyncController {
                 LocalRegSettings.save(id, serial,
                         utyl.getIPLocal(), "JavaSync2", fresh);
                 web.WebServer.STATUS.log("INFO", "Опции загружены с сервера ("
-                        + fresh.size() + " полей)");
+                        + fresh.size() + " полей)",
+                        "Options loaded from server (" + fresh.size() + " fields)");
                 return fresh;
             }
         } catch (Throwable ex) {
-            System.err.println("[SyncController] загрузка опций не удалась: " + ex);
+            System.err.println("[SyncController] options load failed: " + ex);
         }
         return null;
     }
@@ -366,11 +400,12 @@ public class SyncController {
                     autoCheck();
                 } catch (Throwable t) {
                     //сторож не должен умирать ни при каких условиях
-                    System.err.println("[SyncController] ошибка сторожа автостарта: " + t);
+                    System.err.println("[SyncController] autostart watchdog error: " + t);
                 }
             }
         }, 30000, 30000);
-        web.WebServer.STATUS.log("INFO", "Сторож автостарта синхронизации включён (проверка раз в 30 с)");
+        web.WebServer.STATUS.log("INFO", "Сторож автостарта синхронизации включён (проверка раз в 30 с)",
+                "Sync autostart watchdog enabled (check every 30 s)");
     }
 
     /** Одна проверка сторожа автостарта. */
@@ -388,7 +423,8 @@ public class SyncController {
             //шум в журнал не чаще раза в 10 минут
             if (autoFailures % 20 == 1) {
                 web.WebServer.STATUS.log("INFO",
-                        "Автостарт синхронизации: серверы приложений недоступны (проверка раз в 30 с)");
+                        "Автостарт синхронизации: серверы приложений недоступны (проверка раз в 30 с)",
+                        "Sync autostart: application servers unavailable (check every 30 s)");
             }
             return;
         }
@@ -400,7 +436,9 @@ public class SyncController {
         if (running && !key.equals(runningServerKey)) {
             //активный сервер сменился — таймеры держат старый адрес
             web.WebServer.STATUS.log("INFO", "Активный сервер сменился (" + runningServerKey
-                    + " → " + key + ") — перезапуск циклов синхронизации");
+                    + " → " + key + ") — перезапуск циклов синхронизации",
+                    "Active server changed (" + runningServerKey + " -> " + key
+                    + ") - restarting sync cycles");
             restart();
             return;
         }
@@ -410,14 +448,16 @@ public class SyncController {
         if (running) {
             autoFailures = 0;
             web.WebServer.STATUS.log("INFO", "Синхронизация запущена автоматически после установки сервера "
-                    + key);
-            System.out.println("[SyncController] " + result);
+                    + key,
+                    "Sync started automatically after server became available: " + key);
+            System.out.println("[SyncController] " + lastResultEn);
         } else {
             autoFailures++;
             //причина видна в lastResult; шум в журнал пишем не чаще раза
             //в 10 минут
             if (autoFailures % 10 == 1) {
-                web.WebServer.STATUS.log("INFO", "Автостарт синхронизации пока не удался: " + result);
+                web.WebServer.STATUS.log("INFO", "Автостарт синхронизации пока не удался: " + result,
+                        "Sync autostart has not succeeded yet: " + lastResultEn);
             }
         }
     }

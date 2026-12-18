@@ -135,7 +135,11 @@ public class WebRoutes {
                         + javasync2.ServerSelect.modeTitle()
                         + (applied == null ? " (серверы недоступны)" : "")
                         + (note.length() > 0 ? " — " + note : "")
-                        + (javasync2.SyncController.isRunning() ? "; синхронизация перезапущена" : ""));
+                        + (javasync2.SyncController.isRunning() ? "; синхронизация перезапущена" : ""),
+                        "Server selection mode: " + javasync2.ServerSelect.modeTitleEn()
+                        + (applied == null ? " (servers unavailable)" : "")
+                        + (note.length() > 0 ? " - " + note : "")
+                        + (javasync2.SyncController.isRunning() ? "; sync restarted" : ""));
                 redirect(t, "/server?saved=1");
             } else if (path.equals("/settings")) {
                 Map<String, String> q = query(t);
@@ -159,7 +163,8 @@ public class WebRoutes {
                     }
                 }
                 WebSettings.SaveResult result = WebSettings.save(values);
-                WebServer.STATUS.log(result.ok ? "INFO" : "ERROR", "Настройки: " + result.message);
+                WebServer.STATUS.log(result.ok ? "INFO" : "ERROR", "Настройки: " + result.message,
+                        "Settings: " + result.message);
                 html(t, WebHandlers.settingsPage(user, true, result, null));
             } else if (path.equals("/logmode")) {
                 if (!"POST".equals(t.getRequestMethod())) {
@@ -217,14 +222,14 @@ public class WebRoutes {
             String method = t.getRequestMethod();
             //Подробный лог запроса: кто, куда, заголовки формы — видно в консоли
             WebLog.detail("HTTP", method + " " + t.getRequestURI()
-                    + " от " + clientIp(t)
+                    + " from " + clientIp(t)
                     + "; Content-Type: " + header(t, "Content-Type")
                     + "; Content-Length: " + header(t, "Content-Length"));
             if ("GET".equals(method)) {
                 Map<String, String> q = query(t);
                 String error = q.get("error");
                 if (error != null && error.length() > 0) {
-                    WebLog.detail("HTTP", "Страница входа: предыдущая попытка отклонена ("
+                    WebLog.detail("HTTP", "Login page: previous attempt rejected ("
                             + WebLog.dump(error) + ")");
                 }
                 html(t, WebHandlers.loginPage(error, q.get("next")));
@@ -236,20 +241,20 @@ public class WebRoutes {
             String next = form.get("next");
             //Подробный лог формы входа: логин — с кодами символов (U+041F и т.п.),
             //пароль — только длина, значение в лог не попадает
-            WebLog.detail("AUTH", "Форма входа: username=" + WebLog.dump(user)
-                    + " (символов " + (user == null ? -1 : user.length()) + ")"
-                    + ", password: " + (pass == null ? "отсутствует" : ("символов " + pass.length()))
+            WebLog.detail("AUTH", "Login form: username=" + WebLog.dump(user)
+                    + " (chars " + (user == null ? -1 : user.length()) + ")"
+                    + ", password length: " + (pass == null ? "missing" : pass.length())
                     + ", next=" + WebLog.dump(next));
             //Проверка логина/пароля: таблица «пользователи» MySQL либо
             //локальные пользователи (WebAuth, по образцу RocketBot)
             WebSessions.LoginResult r = WebSessions.login(user, pass, clientIp(t));
             if (r.token == null) {
-                WebLog.detail("AUTH", "Вход отклонён: " + r.error + " -> redirect /login?error=...");
+                WebLog.detail("AUTH", "Login rejected: " + r.error + " -> redirect /login?error=...");
                 redirect(t, "/login?error=" + urlEncode(r.error == null ? "Неверный логин или пароль" : r.error));
                 return;
             }
-            WebLog.detail("AUTH", "Вход разрешён, сессия создана (роль: " + WebSessions.role(r.token)
-                    + ", режим: " + WebSessions.mode(r.token) + ")");
+            WebLog.detail("AUTH", "Login granted, session created (role: " + WebSessions.role(r.token)
+                    + ", mode: " + WebSessions.mode(r.token) + ")");
             if (next == null || !next.startsWith("/") || next.startsWith("//")) {
                 next = "/";
             }
