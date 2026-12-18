@@ -120,6 +120,21 @@ public class JavaSync2 {
        //утилиты соединения), local (тестовый, ID=1) или manual (выбранный из
        //доступных). Недоступный сервер режима заменяется автоматическим выбором.
        HashMap server=ServerSelect.apply();
+       //сервер может появиться позже запуска программы (медленный старт
+       //сети после включения установки): несколько попыток выбора перед
+       //выходом — раньше программа завершалась сразу и синхронизация
+       //не запускалась до ручного повторного запуска
+       for (int bootAttempt = 2; bootAttempt <= 4 && server==null; bootAttempt++){
+           System.out.println("Нет доступных серверов приложений (попытка "
+                   + (bootAttempt - 1) + " из 4), повтор через 15 с...");
+           try {
+               Thread.sleep(15000L);
+           } catch (InterruptedException ie) {
+               Thread.currentThread().interrupt();
+               break;
+           }
+           server=ServerSelect.apply();
+       }
        if (server==null){
          System.out.print(Color.RED);
          System.out.print("Нет доступных серверов приложений — проверьте Sync.config (Application_Server_Main/Reserv)");

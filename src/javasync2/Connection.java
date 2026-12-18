@@ -188,6 +188,12 @@ public static HashMap getFastServer(HashMap server){
      System.out.println("Servers Table"); 
      System.out.print(Color.CYAN_BOLD);
      ArrayList servers = OptionsSync.getServerList();
+         //при недоступных серверах список может быть null — раньше здесь
+         //падал весь запуск программы (NPE до старта циклов синхронизации)
+         if (servers == null || servers.isEmpty()) {
+             System.out.println("(список серверов недоступен — ни один не ответил)");
+             return;
+         }
          TableList tl = new TableList(5, "IP", "Port", "Online","Active", "AccessTime").sortBy(0).withUnicode(false);
          for (Object row : servers) {
              HashMap nr =(HashMap)row;

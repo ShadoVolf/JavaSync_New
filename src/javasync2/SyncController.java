@@ -170,6 +170,15 @@ public class SyncController {
             options = LocalRegSettings.getOptions();
         }
         if (options == null || options.isEmpty()) {
+            //Опций нет ни в кэше, ни локально: подтягиваем с сервера — иначе
+            //автостарт падал бы с «Опции не загружены» до ручного запуска
+            //из web (раньше это умел только restart())
+            HashMap fresh = refreshOptions(id);
+            if (fresh != null && !fresh.isEmpty()) {
+                options = fresh;
+            }
+        }
+        if (options == null || options.isEmpty()) {
             lastResult = "Опции не загружены (сервер недоступен, локального файла нет)";
             web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
             return lastResult;
@@ -285,14 +294,31 @@ public class SyncController {
             return lastResult;
         }
         // перечитываем опции с сервера — страница «Настройки» сохраняет их туда же
+        HashMap fresh = refreshOptions(id);
+        if (fresh == null || fresh.isEmpty()) {
+            lastResult = "Сервер не отдал опции — перезапуск с локальными настройками";
+            web.WebServer.STATUS.log("ERROR", "Перезапуск: " + lastResult);
+            // продолжаем с локальными (start() сам возьмёт LocalRegSettings)
+        } else {
+            lastResult = "Опции перечитаны с сервера";
+        }
+        return start();
+    }
+
+    /**
+     * Читает опции с сервера (ForceLoadOptions — те же, что сохраняет
+     * страница «Настройки») и кладёт в локальный кэш. Используется
+     * перезапуском из web и автостартом: без этого запуск после старта
+     * программы при недоступном сервере не происходил никогда —
+     * start() умеет только читать готовые кэши.
+     *
+     * @return карта опций либо null
+     */
+    private static HashMap refreshOptions(String id) {
         try {
             utyl u = new utyl();
             HashMap fresh = u.ForceLoadOptions(id);
-            if (fresh == null || fresh.isEmpty()) {
-                lastResult = "Сервер не отдал опции — перезапуск с локальными настройками";
-                web.WebServer.STATUS.log("ERROR", "Перезапуск: " + lastResult);
-                // продолжаем с локальными (start() сам возьмёт LocalRegSettings)
-            } else {
+            if (fresh != null && !fresh.isEmpty()) {
                 String serial = "";
                 if (OptionsSync.getConfig() != null
                         && OptionsSync.getConfig().get("Serial#") != null) {
@@ -300,14 +326,14 @@ public class SyncController {
                 }
                 LocalRegSettings.save(id, serial,
                         utyl.getIPLocal(), "JavaSync2", fresh);
-                web.WebServer.STATUS.log("INFO", "Перезапуск: опции перечитаны с сервера ("
+                web.WebServer.STATUS.log("INFO", "Опции загружены с сервера ("
                         + fresh.size() + " полей)");
+                return fresh;
             }
-        } catch (Exception ex) {
-            lastResult = "Ошибка чтения опций (" + ex + ") — перезапуск с локальными";
-            web.WebServer.STATUS.log("ERROR", "Перезапуск: " + lastResult);
+        } catch (Throwable ex) {
+            System.err.println("[SyncController] загрузка опций не удалась: " + ex);
         }
-        return start();
+        return null;
     }
 
     private static void cancelTimer(Timer t) {
@@ -343,15 +369,27 @@ public class SyncController {
                     System.err.println("[SyncController] ошибка сторожа автостарта: " + t);
                 }
             }
-        }, 60000, 60000);
-        web.WebServer.STATUS.log("INFO", "Сторож автостарта синхронизации включён (проверка раз в минуту)");
+        }, 30000, 30000);
+        web.WebServer.STATUS.log("INFO", "Сторож автостарта синхронизации включён (проверка раз в 30 с)");
     }
 
     /** Одна проверка сторожа автостарта. */
     private static synchronized void autoCheck() {
         HashMap srv = OptionsSync.getServer();
         if (srv == null || srv.get("IP") == null || srv.get("Port") == null) {
-            //сервер ещё не установлен — стартовать не с чем, молча ждём
+            //сервер ещё не выбран — пробуем выбрать сами. Раньше здесь был
+            //молчаливый возврат: если при старте программы выбор не удался,
+            //сервер уже никто никогда не выбирал и синхронизация не
+            //запускалась до ручного перезапуска из web
+            srv = ServerSelect.apply();
+        }
+        if (srv == null || srv.get("IP") == null || srv.get("Port") == null) {
+            autoFailures++;
+            //шум в журнал не чаще раза в 10 минут
+            if (autoFailures % 20 == 1) {
+                web.WebServer.STATUS.log("INFO",
+                        "Автостарт синхронизации: серверы приложений недоступны (проверка раз в 30 с)");
+            }
             return;
         }
         String key = String.valueOf(srv.get("IP")) + ":" + String.valueOf(srv.get("Port"));
@@ -366,7 +404,8 @@ public class SyncController {
             restart();
             return;
         }
-        //циклы не запущены — запускаем автоматически
+        //циклы не запущены — запускаем автоматически; при пустых кэшах
+        //опций start() сам подтянет их с сервера (refreshOptions)
         String result = start();
         if (running) {
             autoFailures = 0;
