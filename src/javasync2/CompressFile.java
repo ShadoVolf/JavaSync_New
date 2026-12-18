@@ -21,24 +21,24 @@ public class CompressFile {
   
  
     private  boolean  addMask(String mask){
-        boolean f1=false;      
-        try {   
+        boolean f1=false;
+        try {
            BufferedInputStream origin;
-           
-           String fullPath=pathZip+"\\"+mask+".zip";
+
+           String fullPath=utyl.joinPath(pathZip, mask+".zip");
            File test = new File(fullPath);
            if (test.exists()){
-             fullPath=pathZip+"\\"+mask+"_"+utyl.getFileDate()+".zip";  
+             fullPath=utyl.joinPath(pathZip, mask+"_"+utyl.getFileDate()+".zip");
            }
            FileOutputStream dest = new  FileOutputStream(fullPath);
-           ZipOutputStream out = new ZipOutputStream(new 
+           ZipOutputStream out = new ZipOutputStream(new
            BufferedOutputStream(dest));
          byte data[] = new byte[BUFFER];
          File f = new File(path);
          String files[] = f.list(new FileMask(mask));
 
             for (String file : files) {
-                FileInputStream fi = new FileInputStream(path+"\\" + file);
+                FileInputStream fi = new FileInputStream(utyl.joinPath(path, file));
                 origin = new
                       BufferedInputStream(fi, BUFFER);
                 ZipEntry entry = new ZipEntry(file);
@@ -64,14 +64,25 @@ public class CompressFile {
           boolean f1= false;
          File f = new File(path);
          String files[] = f.list(new FileMask(mask));
+         if (files == null) {
+             //каталог недоступен — раньше NPE молча убивал поток таймера
+             System.err.println("[CompressFile] каталог недоступен: " + path);
+             return false;
+         }
+         boolean allDeleted = true;
         for (String file : files) {
-            File g = new File(path+"\\" + file);
-            g.delete();
+            File g = new File(utyl.joinPath(path, file));
+            if (!g.delete() && g.exists()) {
+                allDeleted = false;
+                System.err.println("[CompressFile] файл занят, не удалён: " + utyl.joinPath(path, file));
+            }
         }
-        f1=true;
+        //честный результат: true, только если было что удалять и всё
+        //удаилось (раньше true возвращалось даже когда не удалено ничего)
+        f1 = files.length > 0 && allDeleted;
         return f1;
-          
-    } 
+
+    }
       
       public  boolean deteleFile(String FileName){
           boolean f= false;

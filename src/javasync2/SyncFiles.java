@@ -25,18 +25,33 @@ public class SyncFiles extends Sync{
     @Override
 
     public void run() {
-       
-      syncFiles();  
+        try {
+            syncFiles();
+        } catch (Throwable t) {
+            //java.util.Timer умирает навсегда, если задача бросила
+            //необработанное исключение: «Циклы запущены», а циклы больше
+            //не идут. Гасим всё, блокировку освобождаем.
+            ClassConstants.setStatus(true);
+            System.err.println("[SyncFiles] цикл аварийно завершён: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл синхронизации аварийно завершён: " + t);
+        }
     }
 
    private void  syncFiles(){
      ClassConstants.set_Sync_Sync();
      web.WebServer.STATUS.markCycleStart();
-      if (ClassConstants.getStatus()){
+      if (!ClassConstants.getStatus()){
+          //каждый запуск таймера пишет «Цикл начат» — объясняем,
+          //почему тело цикла не выполнялось
+          web.WebServer.STATUS.log("INFO", "Цикл пропущен: предыдущий цикл не освободил блокировку");
+          return;
+      }
+      ClassConstants.setStatus(false);
+      utyl u = null;
+     try {
        String path=OptionsPro.get("RunFileDirectory").toString();
-      String serverFolder=OptionsPro.get("ServerFileDirectory").toString(); 
-          ClassConstants.setStatus(false);
-           utyl u= new utyl();
+      String serverFolder=OptionsPro.get("ServerFileDirectory").toString();
+           u= new utyl();
           LocalFileSearch search = new LocalFileSearch();
           u.setStatus(ID);
           int sentCount=0;
@@ -54,8 +69,18 @@ public class SyncFiles extends Sync{
              FirstRun=false;
              JavaSync2.TimingLog("Начало поиска локальных файлов");
          }
-     try {
          Vector files=search.findall(path,OptionsPro.get("Filtr").toString(),ID);
+         //видимость: что нашлось, что пропущено. Раньше «файл в каталоге
+         //есть, но цикл его не трогает» никак не объяснялось
+         File runDir = new File(path);
+         String[] dirList = runDir.list();
+         int inDirCount = dirList == null ? 0 : dirList.length;
+         if (inDirCount > 0) {
+             web.WebServer.STATUS.log("INFO", "Цикл " + ID + ": в " + path + " файлов " + inDirCount
+                     + ", найдено по фильтру «" + OptionsPro.get("Filtr").toString() + "»: " + files.size()
+                     + (search.LockedFiles.isEmpty() ? ""
+                         : ", заблокированы установкой (не открылись для чтения): " + search.LockedFiles));
+         }
          boolean testrun = false;
          if  (OptionsSync.getConfig().get("Equipment").toString().equals("KH7700")){
             testrun = utyl.PrintWindowsNames("Chamber");
@@ -98,8 +123,21 @@ public class SyncFiles extends Sync{
             }
            
   //*******************************************************************************************************  
-         if (files.size()>0 & !testrun){   
+         if (files.size()>0 & !testrun){
          Vector testFiles=search.isNew(files,server, port);
+         if (testFiles == null){
+             //сервер не ответил на проверку новых файлов — раньше это
+             //пропускалось полностью и молча, файл «висел» в очереди
+             errorCount++;
+             System.err.println("[SyncFiles] сервер не ответил на isNew — файлы не обработаны, повтор в следующем цикле");
+             web.WebServer.STATUS.log("ERROR", "Цикл " + ID + ": сервер " + server + ":" + port
+                     + " не ответил на проверку новых файлов (isNew) — файлы не обработаны, повтор в следующем цикле");
+             testFiles = new Vector();
+         }
+         else if (testFiles.isEmpty()){
+             web.WebServer.STATUS.log("INFO", "Цикл " + ID + ": сервер вернул пустой результат проверки isNew для "
+                     + files.size() + " файлов");
+         }
          if (Config.get("Equipment").toString().equals("KH2200")){ // Если установка 2200 то проверяем наличие для каждого файла замера файла RPT и его доступность для чтения
              Vector testFiles_Clear= new Vector();
                  for (Object fil: testFiles){
@@ -117,7 +155,7 @@ public class SyncFiles extends Sync{
                      while (rpt_it.hasNext()){    // Если список файлов RPT содержаит название текущего замера то добавляем его в спиок
                          HashMap rpt_file_h = (HashMap)rpt_it.next();
                          if (rpt_file_h.get("File").toString().contains(Measure_Name)){
-                             File filed = new File(path+"\\"+rpt_file_h.get("File").toString());
+                             File filed = new File(utyl.joinPath(path, rpt_file_h.get("File").toString()));
                              if (filed.canWrite()){
                                 testFiles_Clear.add(tem_fil);
                              } 
@@ -130,9 +168,12 @@ public class SyncFiles extends Sync{
         if (testFiles!=null){
           for (Iterator it = testFiles.iterator(); it.hasNext();) {
               HashMap testFile =(HashMap) it.next();
-              
-               if ((Boolean)testFile.get("New")){
-                   File filed = new File(path+"\\"+testFile.get("FileName").toString());
+
+               //флаг может прийти Boolean или строкой ("true"/"True")
+               boolean isNewFile = Boolean.TRUE.equals(testFile.get("New"))
+                       || "true".equalsIgnoreCase(String.valueOf(testFile.get("New")));
+               if (isNewFile){
+                   File filed = new File(utyl.joinPath(path, testFile.get("FileName").toString()));
                    
                        if (search.isFileWrite(testFile.get("FileName").toString(), path)){
                       System.out.println(); 
@@ -148,7 +189,7 @@ public class SyncFiles extends Sync{
                       
                    long Size=filed.length();
                    byte[] fileInArray = new byte[(int)Size];
-                   FileInputStream f = new FileInputStream(path+"\\"+testFile.get("FileName").toString());
+                   FileInputStream f = new FileInputStream(utyl.joinPath(path, testFile.get("FileName").toString()));
                    f.read(fileInArray);
                    String ReportName = null;
                    String ter_temp = null;
@@ -163,7 +204,7 @@ public class SyncFiles extends Sync{
                          ter_temp =testFile.get("FileName").toString().substring(0, testFile.get("FileName").toString().length()-4);
                          ReportName = ter_temp+"-RPT.csv";
                       }  
-                      File reportFile = new File(path+"\\"+ReportName);
+                      File reportFile = new File(utyl.joinPath(path, ReportName));
                       if (reportFile.exists())
                       {
                          long SizeReport=reportFile.length(); //Если файл существует добавляем его в отправку
@@ -258,13 +299,22 @@ public class SyncFiles extends Sync{
                  if (z.deteleFile(testFile.get("FileName").toString())){
                          u.deleteFileFromServer(testFile, serverFolder);
                          u.deleteFileMask(testFile.get("FileName").toString(), path);
-                         System.out.print("\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b");
+                         System.out.print("\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b");
                          System.out.print(Color.RED_BOLD);
-                         System.out.print("File "+testFile.get("FileName").toString()+"  deleted as old"); 
+                         System.out.print("File "+testFile.get("FileName").toString()+"  deleted as old");
                          System.out.print(Color.RESET);
                          System.out.println();
                     }
-                   
+                    else {
+                        //файл есть в БД, но удалить локально не удалось —
+                        //раньше это молча пропускалось и файл «висел» в очереди
+                        errorCount++;
+                        System.err.println("[SyncFiles] не удалось удалить обработанный файл "
+                                + testFile.get("FileName").toString() + " (занят или архив недоступен)");
+                        web.WebServer.STATUS.log("ERROR", "Цикл " + ID + ": файл " + testFile.get("FileName").toString()
+                                + " есть в БД, но не удалось удалить локально (занят или архив недоступен)");
+                    }
+
                }
               
           }
@@ -290,12 +340,17 @@ public class SyncFiles extends Sync{
          }
          web.WebServer.STATUS.markCycleEnd(sentCount, errorCount);
      } catch (Exception ex) {
-       u.SendError("Ошибка сканирования локальных файлов ID" +ID);
-       web.WebServer.STATUS.log("ERROR", "Ошибка сканирования локальных файлов ID " + ID);
-       ClassConstants.setStatus(true); 
-     } 
-     ClassConstants.setStatus(true);
-      } 
+       if (u!=null){
+         u.SendError("Ошибка сканирования локальных файлов ID " + ID + " " + ex.getMessage());
+       }
+       web.WebServer.STATUS.log("ERROR", "Ошибка сканирования локальных файлов ID " + ID + ": " + ex);
+     }
+     finally {
+       //блокировка освобождается при любом исходе: раньше сбой между
+       //setStatus(false) и концом метода молча блокировал все следующие
+       //циклы («Цикл начат» есть — синхронизации нет)
+       ClassConstants.setStatus(true);
+     }
    }
 
    /**

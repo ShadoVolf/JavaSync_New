@@ -2,6 +2,7 @@ package javasync2;
 
 import java.util.HashMap;
 import java.util.Timer;
+import java.util.TimerTask;
 
 /**
  * Управление циклами синхронизации (Timer-задачами) JavaSync2.
@@ -33,6 +34,12 @@ public class SyncController {
     private static volatile long lastRestartMs = 0;
     private static volatile int restarts = 0;
     private static volatile String lastResult = "";
+    /** Сервер (IP:port), с которым запущены текущие таймеры. */
+    private static volatile String runningServerKey = "";
+    /** Сторож автостарта (раз в минуту). */
+    private static Timer autoTimer;
+    /** Счётчик неудачных попыток автостарта подряд (для редких логов). */
+    private static int autoFailures = 0;
 
     private SyncController() {
     }
@@ -153,6 +160,9 @@ public class SyncController {
         } catch (NumberFormatException ex) {
             serverPort = 0;
         }
+        //запоминаем, с каким сервером запускаем таймеры: сторож автостарта
+        //сравнивает это значение с текущим активным сервером
+        runningServerKey = serverIP + ":" + serverPort;
 
         // Опции: серверные, при недоступности — локальный JSON
         HashMap options = ClassConstants.get_Options();
@@ -303,6 +313,69 @@ public class SyncController {
                 t.cancel();
             } catch (Throwable ignore) {
                 // уже отменён
+            }
+        }
+    }
+
+    /**
+     * Запускает сторож автостарта: раз в минуту проверяет, что циклы
+     * синхронизации работают с текущим активным сервером:
+     *   - циклы не запущены (например, при старте программы сервер был
+     *     недоступен, а появился позже) — запускает их;
+     *   - активный сервер сменился (таймеры держат IP/порт на момент
+     *     создания) — перезапускает их с новым адресом.
+     * Вызывается из JavaSync2.main() сразу после первого start().
+     */
+    public static synchronized void startAutoWatchdog() {
+        if (autoTimer != null) {
+            return;
+        }
+        autoTimer = new Timer("sync-autowatchdog", true);
+        autoTimer.schedule(new TimerTask() {
+            public void run() {
+                try {
+                    autoCheck();
+                } catch (Throwable t) {
+                    //сторож не должен умирать ни при каких условиях
+                    System.err.println("[SyncController] ошибка сторожа автостарта: " + t);
+                }
+            }
+        }, 60000, 60000);
+        web.WebServer.STATUS.log("INFO", "Сторож автостарта синхронизации включён (проверка раз в минуту)");
+    }
+
+    /** Одна проверка сторожа автостарта. */
+    private static synchronized void autoCheck() {
+        HashMap srv = OptionsSync.getServer();
+        if (srv == null || srv.get("IP") == null || srv.get("Port") == null) {
+            //сервер ещё не установлен — стартовать не с чем, молча ждём
+            return;
+        }
+        String key = String.valueOf(srv.get("IP")) + ":" + String.valueOf(srv.get("Port"));
+        if (running && key.equals(runningServerKey)) {
+            autoFailures = 0;
+            return;
+        }
+        if (running && !key.equals(runningServerKey)) {
+            //активный сервер сменился — таймеры держат старый адрес
+            web.WebServer.STATUS.log("INFO", "Активный сервер сменился (" + runningServerKey
+                    + " → " + key + ") — перезапуск циклов синхронизации");
+            restart();
+            return;
+        }
+        //циклы не запущены — запускаем автоматически
+        String result = start();
+        if (running) {
+            autoFailures = 0;
+            web.WebServer.STATUS.log("INFO", "Синхронизация запущена автоматически после установки сервера "
+                    + key);
+            System.out.println("[SyncController] " + result);
+        } else {
+            autoFailures++;
+            //причина видна в lastResult; шум в журнал пишем не чаще раза
+            //в 10 минут
+            if (autoFailures % 10 == 1) {
+                web.WebServer.STATUS.log("INFO", "Автостарт синхронизации пока не удался: " + result);
             }
         }
     }

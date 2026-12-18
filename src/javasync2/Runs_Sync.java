@@ -32,8 +32,16 @@ private final  int port;
        OptionsPro=u.LoadOptions(ID);
     }
     @Override
-    public void run() {   
-        testRunFiles();
+    public void run() {
+        try {
+            testRunFiles();
+        } catch (Throwable t) {
+            //java.util.Timer умирает навсегда, если задача бросила
+            //необработанное исключение — гасим всё, блокировку освобождаем
+            ClassConstants.setStatus(true);
+            System.err.println("[Runs_Sync] цикл аварийно завершён: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл Run-файлов аварийно завершён: " + t);
+        }
     }
 
     private void testRunFiles(){

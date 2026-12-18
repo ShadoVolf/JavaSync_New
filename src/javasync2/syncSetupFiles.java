@@ -25,16 +25,29 @@ private int time;
 
     @Override
     public void run() {
-        Sync();
-       
+        try {
+            Sync();
+        } catch (Throwable t) {
+            //java.util.Timer умирает навсегда, если задача бросила
+            //необработанное исключение — гасим всё, блокировку освобождаем
+            ClassConstants.setStatus(true);
+            System.err.println("[syncSetupFiles] цикл аварийно завершён: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл файлов установки аварийно завершён: " + t);
+        }
     }
 
     private void Sync(){
-        
+
         ClassConstants.set_Setup_Sync();
-        if (ClassConstants.getStatus()){
+        if (!ClassConstants.getStatus()){
+            //каждый запуск таймера объясняет, почему тело не выполнялось
+            web.WebServer.STATUS.log("INFO", "Цикл файлов установки пропущен: предыдущий цикл не освободил блокировку");
+            return;
+        }
           ClassConstants.setStatus(false);
-          utyl u = new utyl();
+          utyl u = null;
+          try {
+          u = new utyl();
           OptionsPro=u.LoadOptions(ID);
         boolean hadFiles=false;
         LocalFileSearch find = new LocalFileSearch();
@@ -125,13 +138,15 @@ private int time;
           if (hadFiles){
               u.SendLOG("Цикл синхронизации файлов установки завершен ID "+ID);
           }
-          ClassConstants.setStatus(true);
-        }
-        else {
-            //runTimer(10000);
-        }
-     
-    // System.out.println("Setup Finish"); 
+          }
+          finally {
+              //блокировка освобождается при любом исходе: раньше сбой
+              //вне внутреннего try (например, NPE на опциях) оставлял
+              //блокировку навсегда и все следующие циклы молча пропускались
+              ClassConstants.setStatus(true);
+          }
+
+    // System.out.println("Setup Finish");
     }
    
     private void Sync_Setup(Vector f,String fileType,String path,String Mask) throws Exception{

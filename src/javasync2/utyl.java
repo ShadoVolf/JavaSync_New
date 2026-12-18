@@ -687,7 +687,7 @@ private void ChangeServer(){
          String files[] = f.list(new FileMask(mask));
         if (files!=null){
         for (String file : files) {
-            File g = new File(path+"\\" + file);
+            File g = new File(joinPath(path, file));
             //Ограниченное число попыток: раньше бесконечный цикл на занятом
             //файле останавливал поток синхронизации навсегда (sleep 5000
             //без счётчика попыток)
@@ -703,17 +703,33 @@ private void ChangeServer(){
             }
             g.delete();
             if (g.exists()){
-                System.err.println("[utyl.deleteFileMask] файл занят, не удалён (повтор в следующем цикле): "+path+"\\"+file);
+                System.err.println("[utyl.deleteFileMask] файл занят, не удалён (повтор в следующем цикле): "+joinPath(path,file));
             }
         }
         }
-        File f2= new File(path+"\\" + fileName);
+        File f2= new File(joinPath(path, fileName));
         if (!f2.exists()){
         f1=true;
         }
         return f1;
 
     }
+
+  /**
+   * Соединяет каталог и имя файла с разделителем текущей ОС. Раньше везде
+   * был жёсткий "\" — на Linux такие пути превращались в имя файла с
+   * бэкслешем, файлы «не находились» и цикл молча ничего не делал.
+   */
+  public static String joinPath(String dir, String name){
+      if (dir == null || dir.length() == 0) {
+          return name;
+      }
+      char last = dir.charAt(dir.length() - 1);
+      if (last == '/' || last == '\\') {
+          return dir + name;
+      }
+      return dir + File.separator + name;
+  }
  
    private  String createPath(HashMap data,String Path){
         String result = "";
