@@ -88,6 +88,38 @@ public class SyncController {
     }
 
     /**
+     * ID программы: кэш (ClassConstants), при его отсутствии — как в
+     * JavaSync2.main старой версии: запрос серверу getProgramID (карта с
+     * серийным номером установки и её IP-адресом — не 127.0.0.1), при
+     * отсутствии регистрации — RegProgramID, при недоступности сервера —
+     * восстановление из локального RegSettings.json.
+     *
+     * @return ID либо пустая строка, если получить не удалось
+     */
+    private static String obtainID() {
+        String id = ClassConstants.get_ID();
+        if (id != null && id.length() > 0) {
+            return id;
+        }
+        //сервер должен быть выбран (в web-only режиме WebDevMain его могло
+        //ещё не быть) — как в JavaSync2.main перед getID()
+        if (OptionsSync.getServer() == null) {
+            ServerSelect.apply();
+        }
+        if (OptionsSync.getServer() == null) {
+            web.WebServer.STATUS.log("ERROR", "Получение ID программы: серверы приложений недоступны");
+            return "";
+        }
+        try {
+            id = new utyl().getID();
+        } catch (Throwable ex) {
+            web.WebServer.STATUS.log("ERROR", "Получение ID программы: " + ex);
+            System.err.println("[SyncController] Получение ID программы: " + ex);
+        }
+        return id == null ? "" : id;
+    }
+
+    /**
      * Запускает циклы синхронизации с текущими опциями. Логика повторяет
      * JavaSync2.main(): Runs_Sync (если RunsFilesSyncronization=1 и тип
      * станции не 8), syncSetupFiles (если SetupFilesSyncronization=1) и
@@ -96,17 +128,21 @@ public class SyncController {
      * @return сообщение о результате
      */
     public static synchronized String start() {
-        String id = ClassConstants.get_ID();
-        if (id == null || id.length() == 0) {
-            lastResult = "Клиент не зарегистрирован (ID программы неизвестен)";
-            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
-            return lastResult;
-        }
         //Сервер по режиму (ServerSettings.json: auto/local/manual);
         //недоступный сервер режима заменяется автоматическим выбором
         HashMap server = ServerSelect.apply();
         if (server == null || server.get("IP") == null || server.get("Port") == null) {
             lastResult = "Серверы приложений недоступны (проверьте Sync.config и страницу «Сервер»)";
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+            return lastResult;
+        }
+        //ID программы: как в JavaSync2.main (старая версия) — запрос серверу
+        //getProgramID с серийным номером и IP установки; при отсутствии
+        //регистрации — RegProgramID; при недоступности сервера — локальный
+        //RegSettings.json
+        String id = obtainID();
+        if (id == null || id.length() == 0) {
+            lastResult = "Клиент не зарегистрирован (ID программы неизвестен)";
             web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
             return lastResult;
         }
@@ -147,6 +183,7 @@ public class SyncController {
         setupTimer = null;
 
         int startedCycles = 0;
+        String startError = "";
 
         // Run-файлы: не для типа станции 8
         String runsEnabled = String.valueOf(options.get("RunsFilesSyncronization"));
@@ -161,6 +198,7 @@ public class SyncController {
                     startedCycles++;
                 }
             } catch (Exception ex) {
+                startError = String.valueOf(ex);
                 web.WebServer.STATUS.log("ERROR", "Запуск Runs_Sync: " + ex);
             }
         }
@@ -168,17 +206,39 @@ public class SyncController {
         // Настройки/профили
         String setupEnabled = String.valueOf(options.get("SetupFilesSyncronization"));
         if ("1".equals(setupEnabled)) {
-            setupTimer = new Timer();
-            setupTimer.schedule(new syncSetupFiles(id, serverIP, serverPort),
-                    30000, timeSec * 1000L * 5L);
-            startedCycles++;
+            try {
+                setupTimer = new Timer();
+                setupTimer.schedule(new syncSetupFiles(id, serverIP, serverPort),
+                        30000, timeSec * 1000L * 5L);
+                startedCycles++;
+            } catch (Exception ex) {
+                startError = String.valueOf(ex);
+                web.WebServer.STATUS.log("ERROR", "Запуск syncSetupFiles: " + ex);
+            }
         }
 
         // Основной цикл файлов
-        syncTimer = new Timer();
-        syncTimer.schedule(new SyncFiles(id, serverIP, serverPort),
-                5000, timeSec * 1000L);
-        startedCycles++;
+        try {
+            syncTimer = new Timer();
+            syncTimer.schedule(new SyncFiles(id, serverIP, serverPort),
+                    5000, timeSec * 1000L);
+            startedCycles++;
+        } catch (Exception ex) {
+            syncTimer = null;
+            startError = String.valueOf(ex);
+            web.WebServer.STATUS.log("ERROR", "Запуск SyncFiles: " + ex);
+        }
+
+        if (startedCycles == 0) {
+            //Ни один цикл не запущен (например, сервер не отдал карточку
+            //установки getMachineServlet) — честная ошибка вместо обрыва
+            //соединения
+            running = false;
+            lastResult = "Циклы синхронизации не запущены"
+                    + (startError.length() > 0 ? " (" + startError + ")" : "");
+            web.WebServer.STATUS.log("ERROR", "Запуск синхронизации: " + lastResult);
+            return lastResult;
+        }
 
         running = true;
         lastStartMs = System.currentTimeMillis();
@@ -203,7 +263,9 @@ public class SyncController {
         restarts++;
         lastRestartMs = System.currentTimeMillis();
         stop();
-        String id = ClassConstants.get_ID();
+        //ID программы: при отсутствии — запрос серверу и регистрация,
+        //как в JavaSync2.main (старая версия)
+        String id = obtainID();
         if (id == null || id.length() == 0) {
             lastResult = "Клиент не зарегистрирован (ID программы неизвестен)";
             web.WebServer.STATUS.log("ERROR", "Перезапуск синхронизации: " + lastResult);

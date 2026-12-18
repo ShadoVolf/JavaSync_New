@@ -307,11 +307,17 @@ private void ChangeServer(){
           return CachedID;
       }
        String ID = "";
-       String Serial=OptionsSync.getConfig().get("Serial#").toString(); 
-        HashMap temp = new HashMap();      
+       String Serial=OptionsSync.getConfig().get("Serial#").toString();
+        HashMap temp = new HashMap();
        temp.put("IP", getIPLocal());
        temp.put("Type", "JavaSync2");
        temp.put("Serial", Serial);
+      //Запрос ID программы на сервер: /Main/getProgramID с серийным
+      //номером установки и её IP-адресом (не 127.0.0.1)
+      System.out.println("[getID] Запрос ID программы: сервер " + ServerIP + ":" + ServerPort
+              + " (/Main/getProgramID), серийный номер " + Serial + ", IP " + getIPLocal());
+      web.WebServer.STATUS.log("INFO", "Запрос ID программы: сервер " + ServerIP + ":" + ServerPort
+              + " (getProgramID), серийный номер " + Serial + ", IP " + getIPLocal());
       long t0 = System.currentTimeMillis();
       Object te = Send.Data(temp,"getProgramID", ServerIP, ServerPort);
       long dt = System.currentTimeMillis() - t0;
@@ -319,6 +325,9 @@ private void ChangeServer(){
       if (te!=null)
         {
           ID=te.toString();
+          System.out.println("[getID] Сервер вернул ID программы " + ID);
+          web.WebServer.STATUS.log("INFO", "ID программы получен от сервера: " + ID
+                  + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")");
           OptionsSync.setStatusID("Work");
         }
       else 
@@ -335,17 +344,27 @@ private void ChangeServer(){
             OptionsSync.setStatusID("Work");
             System.err.println("[getID] Сервер недоступен. Регистрация восстановлена из локального файла "
                     +LocalRegSettings.FILE_NAME+" ID "+ID+" Серийный номер "+Serial+" IP "+getIPLocal());
+            web.WebServer.STATUS.log("INFO", "ID программы " + ID + " восстановлен из локального "
+                    +LocalRegSettings.FILE_NAME+" (сервер недоступен, серийный номер "+Serial+")");
             ClassConstants.set_ID(ID);
             return ID;
         }
         //Локальных настроек нет - выполняем регистрацию на сервере
+        //(RegProgramID: серийный номер + IP установки)
         temp.put("Serial", Serial);
+         System.out.println("[getID] Программа не зарегистрирована — регистрация на сервере "
+                 + ServerIP + ":" + ServerPort + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")");
+         web.WebServer.STATUS.log("INFO", "Регистрация программы на сервере " + ServerIP + ":" + ServerPort
+                 + " (RegProgramID): серийный номер " + Serial + ", IP " + getIPLocal());
          long tReg = System.currentTimeMillis();
          Object tt=Send.Data(temp,"RegProgramID", ServerIP, ServerPort);
          long dtReg = System.currentTimeMillis() - tReg;
          JavaSync2.TimingLog("RegProgramID (" + dtReg + " ms) → " + (tt != null ? tt.toString() : "null"));
          if (tt!=null){
            ID=tt.toString();
+           System.out.println("[getID] Программа зарегистрирована, ID " + ID);
+           web.WebServer.STATUS.log("INFO", "Программа зарегистрирована на сервере, ID " + ID
+                   + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")");
          }
          else {
            //Регистрация не удалась (сеть недоступна). Сообщения в БД не отправляем,

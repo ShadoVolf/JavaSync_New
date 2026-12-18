@@ -30,6 +30,9 @@ public class ServerSelectTest {
 
     static int failed = 0;
 
+    /** Зарегистрированные программы: Serial -> ID (как в БД сервера Main). */
+    static HashMap registered = new HashMap();
+
     static void check(boolean cond, String name) {
         System.out.println((cond ? "[OK] " : "[FAIL] ") + name);
         if (!cond) {
@@ -51,51 +54,76 @@ public class ServerSelectTest {
         mock.createContext("/", new HttpHandler() {
             public void handle(HttpExchange t) throws IOException {
                 String path = t.getRequestURI().getPath();
-                if (path.endsWith("/ListServers") || path.endsWith("/TestServer")) {
-                    try {
-                        ObjectInputStream in = new ObjectInputStream(t.getRequestBody());
-                        in.readObject();
-                        in.close();
-                    } catch (ClassNotFoundException e) {
-                    }
-                    Object out;
-                    if (path.endsWith("/ListServers")) {
-                        // два доступных сервера: ID=1 (тестовый) и ID=2
-                        ArrayList list = new ArrayList();
-                        HashMap s1 = new HashMap();
-                        s1.put("ID", "1");
-                        s1.put("IP", "127.0.0.1");
-                        s1.put("Port", String.valueOf(mockPort[0]));
-                        s1.put("Online", "1");
-                        s1.put("Active", "1");
-                        s1.put("AccessTime", "1000");
-                        list.add(s1);
-                        HashMap s2 = new HashMap();
-                        s2.put("ID", "2");
-                        s2.put("IP", "127.0.0.1");
-                        s2.put("Port", String.valueOf(mockPort[0]));
-                        s2.put("Online", "1");
-                        s2.put("Active", "1");
-                        s2.put("AccessTime", "1000");
-                        list.add(s2);
-                        out = list;
-                    } else {
-                        out = "True";
-                    }
-                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                    ObjectOutputStream oos = new ObjectOutputStream(buf);
-                    oos.writeObject(out);
-                    oos.close();
-                    byte[] data = buf.toByteArray();
-                    t.getResponseHeaders().add("Content-Type", "application/x-java-serialized-object");
-                    t.sendResponseHeaders(200, data.length);
-                    OutputStream os = t.getResponseBody();
-                    os.write(data);
-                    os.close();
+                boolean serialized = path.endsWith("/ListServers") || path.endsWith("/TestServer")
+                        || path.endsWith("/getProgramID") || path.endsWith("/RegProgramID")
+                        || path.endsWith("/LoadOptions") || path.endsWith("/Log")
+                        || path.endsWith("/Error") || path.endsWith("/MachineType");
+                if (!serialized) {
+                    t.sendResponseHeaders(404, -1);
+                    t.close();
                     return;
                 }
-                t.sendResponseHeaders(404, -1);
-                t.close();
+                Object req = null;
+                try {
+                    ObjectInputStream in = new ObjectInputStream(t.getRequestBody());
+                    req = in.readObject();
+                    in.close();
+                } catch (ClassNotFoundException e) {
+                }
+                Object out;
+                if (path.endsWith("/ListServers")) {
+                    // два доступных сервера: ID=1 (тестовый) и ID=2
+                    ArrayList list = new ArrayList();
+                    HashMap s1 = new HashMap();
+                    s1.put("ID", "1");
+                    s1.put("IP", "127.0.0.1");
+                    s1.put("Port", String.valueOf(mockPort[0]));
+                    s1.put("Online", "1");
+                    s1.put("Active", "1");
+                    s1.put("AccessTime", "1000");
+                    list.add(s1);
+                    HashMap s2 = new HashMap();
+                    s2.put("ID", "2");
+                    s2.put("IP", "127.0.0.1");
+                    s2.put("Port", String.valueOf(mockPort[0]));
+                    s2.put("Online", "1");
+                    s2.put("Active", "1");
+                    s2.put("AccessTime", "1000");
+                    list.add(s2);
+                    out = list;
+                } else if (path.endsWith("/getProgramID")) {
+                    // как сервер Main: ID по серийному номеру либо null
+                    HashMap m = (HashMap) req;
+                    out = registered.get(String.valueOf(m.get("Serial")));
+                } else if (path.endsWith("/RegProgramID")) {
+                    HashMap m = (HashMap) req;
+                    registered.put(String.valueOf(m.get("Serial")), "900");
+                    out = "900";
+                } else if (path.endsWith("/LoadOptions")) {
+                    HashMap opts = new HashMap();
+                    opts.put("Time", "20");
+                    opts.put("SetupFilesSyncronization", "0");
+                    opts.put("RunsFilesSyncronization", "0");
+                    opts.put("Timing_ON", "0");
+                    out = opts;
+                } else if (path.endsWith("/MachineType")) {
+                    out = "1";
+                } else if (path.endsWith("/TestServer")) {
+                    out = "True"; // именно "True": утилита соединения так
+                    // проверяет доступность сервера
+                } else {
+                    out = "OK"; // Log, Error
+                }
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                ObjectOutputStream oos = new ObjectOutputStream(buf);
+                oos.writeObject(out);
+                oos.close();
+                byte[] data = buf.toByteArray();
+                t.getResponseHeaders().add("Content-Type", "application/x-java-serialized-object");
+                t.sendResponseHeaders(200, data.length);
+                OutputStream os = t.getResponseBody();
+                os.write(data);
+                os.close();
             }
         });
         mock.start();
@@ -106,6 +134,7 @@ public class ServerSelectTest {
         conf.put("Application_Server_Main_Port", String.valueOf(mockPort[0]));
         conf.put("Application_Server_Reserv", "127.0.0.1");
         conf.put("Application_Server_Reserv_Port", String.valueOf(mockPort[0]));
+        conf.put("Serial#", "76648");
         javasync2.OptionsSync.setConfig(conf);
         javasync2.ServerSettings.getFile().delete();
         reset();
@@ -191,7 +220,28 @@ public class ServerSelectTest {
         check(javasync2.ServerSettings.MODE_AUTO.equals(javasync2.ServerSettings.getMode()),
                 "unknown mode normalized to auto");
 
+        // --- ID программы: как в старой версии JavaSync2.main — запрос серверу
+        // getProgramID с Serial и IP установки; при отсутствии регистрации —
+        // RegProgramID и сохранение в RegSettings.json ---
+        reset();
+        javasync2.ServerSelect.apply(); // активный сервер — мок (авто-режим)
+        javasync2.LocalRegSettings.getFile().delete();
+        javasync2.ClassConstants.set_ID(null);
+        String progId = new javasync2.utyl().getID();
+        check("900".equals(progId), "getID registers via RegProgramID when server has no program");
+        check(javasync2.LocalRegSettings.getFile().exists(),
+                "registration saved to RegSettings.json");
+        check("900".equals(javasync2.LocalRegSettings.getValue(javasync2.LocalRegSettings.KEY_ID)),
+                "RegSettings.json stores new program ID");
+        //зарегистрирована: ID возвращается сервером по getProgramID
+        javasync2.ClassConstants.set_ID(null);
+        javasync2.LocalRegSettings.getFile().delete();
+        String progId2 = new javasync2.utyl().getID();
+        check("900".equals(progId2), "getID returns registered ID from server (getProgramID)");
+
         javasync2.ServerSettings.getFile().delete();
+        javasync2.LocalRegSettings.getFile().delete();
+        new java.io.File("RegPaths.info").delete();
         mock.stop(0);
         System.out.println(failed == 0 ? "SERVERSELECT TESTS PASSED"
                 : ("SERVERSELECT TESTS FAILED: " + failed));
