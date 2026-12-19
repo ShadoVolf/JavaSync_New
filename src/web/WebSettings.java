@@ -155,6 +155,12 @@ public class WebSettings {
                 s.put("test", id != null && "1".equals(String.valueOf(id)) ? "1" : "0");
                 String key = String.valueOf(sr.get("IP")) + ":" + String.valueOf(sr.get("Port"));
                 s.put("manual", key.equals(manualKey) ? "1" : "0");
+                // реально используемый сервер (OptionsSync.getServer()) — не
+                // путать с флагом Active из БД, который у всех строк может
+                // быть "1" и не означает выбор клиента
+                String activeKey = active == null ? "" :
+                        String.valueOf(active.get("IP")) + ":" + String.valueOf(active.get("Port"));
+                s.put("chosen", key.equals(activeKey) ? "1" : "0");
                 list.add(s);
             }
         }

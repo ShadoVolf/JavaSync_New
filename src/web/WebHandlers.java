@@ -230,7 +230,9 @@ public class WebHandlers {
                 Map s = (Map) it.next();
                 n++;
                 boolean online = "true".equals(String.valueOf(s.get("online"))) || "1".equals(String.valueOf(s.get("online")));
-                boolean act = "true".equals(String.valueOf(s.get("active"))) || "1".equals(String.valueOf(s.get("active")));
+                // «выбран» — сервер, который клиент реально использует
+                // (OptionsSync.getServer()), а не флаг Active из БД списка
+                boolean act = "1".equals(String.valueOf(s.get("chosen")));
                 String key = String.valueOf(s.get("ip")) + ":" + String.valueOf(s.get("port"));
                 boolean isTest = "1".equals(String.valueOf(s.get("test")));
                 boolean isManual = "1".equals(String.valueOf(s.get("manual")));

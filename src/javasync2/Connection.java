@@ -36,7 +36,13 @@ public static boolean ConnectToApps(String IP, Integer Port){
          }
          else {
              Options.ServerList.setServerList("Application", servers);
-             Servers.Apps.Operations.testServerList(true); 
+             // Пингуем ВСЕ серверы списка, а не только Active==1: список мог
+             // прийти от резервного/другого сервера, в БД которого у чужих
+             // строк Active=0 и Online=0. Без собственного пинга клиент (и
+             // web-интерфейс) показывал бы сырые значения чужой БД — «Офлайн»
+             // и пустое время доступа — для серверов, с которыми он реально
+             // соединяется. testServerList(false) измеряет каждую строку.
+             Servers.Apps.Operations.testServerList(false);
              OptionsSync.setServerList(servers);
          }
      }

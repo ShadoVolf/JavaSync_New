@@ -63,16 +63,27 @@ public class ServerSelect {
         if (ServerSettings.MODE_LOCAL.equals(mode)) {
             HashMap srv = OptionsSync.getLocalServer();
             if (srv != null && alive(srv)) {
+                // собственная проверка клиента прошла — фиксируем результат в
+                // строке списка: она могла быть получена от другого сервера
+                // с Online=0 в его БД (web показывал бы «Офлайн» без причины)
+                srv.put("Online", Boolean.TRUE);
                 OptionsSync.setServer(srv);
                 return srv;
+            }
+            if (srv != null) {
+                srv.put("Online", Boolean.FALSE); // проверка не прошла — честно отражаем в списке
             }
             lastNote = "Локальный (тестовый) сервер недоступен — работает автоматический выбор";
             OptionsSync.setServer(null); // авто-выбор должен выбрать заново
         } else if (ServerSettings.MODE_MANUAL.equals(mode)) {
             HashMap srv = ServerSettings.getManualServer();
             if (srv != null && alive(srv)) {
+                srv.put("Online", Boolean.TRUE); // как в режиме «Локальный»
                 OptionsSync.setServer(srv);
                 return srv;
+            }
+            if (srv != null) {
+                srv.put("Online", Boolean.FALSE);
             }
             lastNote = "Выбранный вручную сервер (" + manualTitle() + ") недоступен —"
                     + " работает автоматический выбор";
