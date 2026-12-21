@@ -24,6 +24,8 @@ import java.util.LinkedHashMap;
 public class WebDevMain {
 
     public static void main(String[] args) throws Exception {
+        //До любого AWT-вызова (см. javasync2.JavaSync2.main)
+        javasync2.W2200ScreenAnalyzer.prepareAwt();
         LinkedHashMap conf = new LinkedHashMap();
         String path = ConfigUtils.WriteConfig.GetFullPath("Sync", "");
         try {

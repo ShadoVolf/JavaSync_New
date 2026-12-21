@@ -80,7 +80,13 @@ public class JavaSync2 {
   private static HashMap StatusID;
   
     public static void main(String[] args) {
-        
+
+    //До любого AWT-вызова: лечение «полуустановленного» Java Access Bridge
+    //(AWTError «Assistive Technology not found» ломает первый снимок экрана
+    //в цикле скриншотов W2200). Должно выполняться до загрузки любого
+    //AWT-класса/тулкита, поэтому — первой строкой main.
+        javasync2.W2200ScreenAnalyzer.prepareAwt();
+
     //Включение/отключение таймингов: начальное значение из локального JSON,
     //после загрузки опций из БД значение уточняется (параметр Timing_ON 1/0)
         applyTimingFromOptions(LocalRegSettings.getOptions());

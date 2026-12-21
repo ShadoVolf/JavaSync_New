@@ -1,18 +1,25 @@
 package javasync2;
 
+import java.awt.AWTError;
 import java.awt.AWTException;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
+import java.awt.HeadlessException;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Robot;
 import java.awt.Toolkit;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Properties;
+import java.util.StringTokenizer;
 import javax.imageio.ImageIO;
 
 /**
@@ -138,12 +145,209 @@ public class W2200ScreenAnalyzer {
     private static final int VAL_MINW = 5, VAL_MAXW = 45;
 
     private static Robot robot;
+    /** Статус самодиагностики AWT для web-страницы клиента (см. prepareAwt()). */
+    private static volatile String awtProblem = "";
 
     private static synchronized Robot robot() throws AWTException {
         if (robot == null) {
             robot = new Robot();
         }
         return robot;
+    }
+
+    /**
+     * Устранение «полуустановленного» Java Access Bridge ДО первого AWT-вызова.
+     *
+     * Диагноз (подтверждён по исходникам OpenJDK 7u/8u/11u, Toolkit.java):
+     * при ПЕРВОМ обращении к AWT Toolkit.getDefaultToolkit() читает
+     * %USERPROFILE%\.accessibility.properties, а при его отсутствии —
+     * %JAVA_HOME%\lib\accessibility.properties. Строка
+     * «assistive_technologies=com.sun.java.accessibility.AccessBridge»
+     * заставляет loadAssistiveTechnologies() загрузить класс AccessBridge
+     * системным загрузчиком; если jar моста (jaccess.jar / access-bridge-*.jar)
+     * НЕ в classpath/библиотеках JRE — ClassNotFoundException ->
+     * AWTError «Assistive Technology not found» — падает ЛЮБОЕ AWT-приложение
+     * машины, включая наш Robot().
+     *
+     * Лечение без правки файлов JRE: свойство
+     * «javax.accessibility.assistive_technologies» перекрывает файл —
+     * задать ПУСТУЮ строку (StringTokenizer("") даёт 0 токенов, загрузка AT
+     * полностью пропускается: javax.accessibility.AccessBridge целиком
+     * подсунул этот приём в свой README, «Java 1.6 compatibility mode»).
+     * Ещё одно свойство-ловушка: screen_magnifier_present=true —
+     * переводит Toolkit в режим совместимости «экранная лупа»: составные
+     * изображения рисуются через drawVolatileImage; на робочастотных окнах
+     * W-2200 снятие экрана выдавало БЕЛЫЕ кадры. Гасим тоже.
+     *
+     * Вызывать строго ДО первого AWT-вызова в JVM (по умолчанию — не трогаем:
+     * если мост установлен полностью, экранные дикторы/лупа должны работать).
+     */
+    private static boolean awtPrepared = false;
+
+    /**
+     * Вызывается из JavaSync2.main()/WebDevMain.main() ДО любого AWT-вызова.
+     * Идемпотентен; см. awtSelfHelp().
+     */
+    public static void prepareAwt() {
+        if (awtPrepared) {
+            return;
+        }
+        awtPrepared = true;
+        try {
+            awtSelfHelp();
+        } catch (Throwable t) {
+            // самопомощь не должна уронить запуск программы
+            System.err.println("[W2200ScreenAnalyzer] prepareAwt failed (ignored): " + t);
+        }
+    }
+
+    private static void awtSelfHelp() {
+        // 1) Headless-режим: снимка не будет, но лечение свойств ниже всё равно
+        //    нужно — getDefaultToolkit() вызывает loadAssistiveTechnologies()
+        //    и в headless-пути (HeadlessToolkit), AWTError «Assistive Technology
+        //    not found» возможен и без монитора. Поэтому только диагноз, без return.
+        if (Boolean.getBoolean("java.awt.headless") || GraphicsEnvironment.isHeadless()) {
+            if (awtProblem.length() == 0) {
+                awtProblem = "Java работает в headless-режиме: снимок экрана невозможен (нет монитора/X-сервера).";
+            }
+        }
+        // 2) Полуустановленный Access Bridge. Свойство перекрывает файл
+        //    (проверяется первым), файл — запасной источник. Если запрошенный
+        //    класс AT недоступен системному загрузчику, любой источник —
+        //    «полуустановка»: AWTError упадёт в getDefaultToolkit(). Лечим
+        //    заданием ПУСТОЙ строки (StringTokenizer("") -> 0 токенов,
+        //    loadAssistiveTechnologies пропустит загрузку целиком).
+        String at = System.getProperty("javax.accessibility.assistive_technologies");
+        if (at == null || at.trim().length() == 0) {
+            if (at == null) {
+                String fileAt = readAccessibilityPropertiesAssistive();
+                if (fileAt != null && fileAt.trim().length() > 0 && !assistiveClassResolvable(fileAt)) {
+                    System.setProperty("javax.accessibility.assistive_technologies", "");
+                    System.out.println("[W2200ScreenAnalyzer] Access Bridge запрошен в accessibility.properties ("
+                            + fileAt + "), но класс не найден — типичная «полуустановка» после апгрейда JRE. "
+                            + "Задано пустое javax.accessibility.assistive_technologies (мост для этой JVM отключён). "
+                            + "Полное решение на станции: переустановить Java Access Bridge или удалить строку "
+                            + "assistive_technologies из " + accessibilityFileCandidates());
+                }
+            }
+        } else if (!assistiveClassResolvable(at)) {
+            // задан -Djavax.accessibility.assistive_technologies=..., класса нет:
+            // лечим так же — пустая строка отключает загрузку AT
+            System.setProperty("javax.accessibility.assistive_technologies", "");
+            System.out.println("[W2200ScreenAnalyzer] Системное свойство javax.accessibility.assistive_technologies="
+                    + at + " запрашивает недоступный класс — заменено пустой строкой (загрузка AT отключена).");
+        }
+        // 3) Экранная лупа из файла (белые снимки в совместимом режиме)
+        String mag = System.getProperty("javax.accessibility.screen_magnifier_present");
+        if (mag == null) {
+            String fileMag = readAccessibilityPropertiesMagnifier();
+            if ("true".equalsIgnoreCase(fileMag)) {
+                System.setProperty("javax.accessibility.screen_magnifier_present", "false");
+                System.out.println("[W2200ScreenAnalyzer] screen_magnifier_present=true из accessibility.properties "
+                        + "отключён (совместимый режим «лупы» даёт пустые/белые снимки экрана).");
+            }
+        }
+    }
+
+    /**
+     * Список мест, где accessibility.properties ищется в этом порядке
+     * (как в Toolkit.initAssistiveTechnologies): per-user, затем system-wide.
+     */
+    private static String accessibilityFileCandidates() {
+        StringBuffer sb = new StringBuffer();
+        try {
+            sb.append(System.getProperty("user.home")).append(File.separator).append(".accessibility.properties");
+        } catch (Exception ignore) {
+        }
+        sb.append(" или ");
+        try {
+            sb.append(System.getProperty("java.home")).append(File.separator)
+                    .append("lib").append(File.separator).append("accessibility.properties");
+        } catch (Exception ignore) {
+        }
+        return sb.toString();
+    }
+
+    /** assistive_technologies из файла (или null, если файла/строки нет). */
+    private static String readAccessibilityPropertiesAssistive() {
+        Properties p = readAccessibilityProperties();
+        return p == null ? null : p.getProperty("assistive_technologies");
+    }
+
+    /** screen_magnifier_present из файла (или null). */
+    private static String readAccessibilityPropertiesMagnifier() {
+        Properties p = readAccessibilityProperties();
+        return p == null ? null : p.getProperty("screen_magnifier_present");
+    }
+
+    /** Читает accessibility.properties (per-user, затем system-wide); null — нет файла. */
+    private static Properties readAccessibilityProperties() {
+        // Кешируем: вызывается 2 раза на цикл экрана, файл маленький
+        if (accessibilityProps != null) {
+            return accessibilityProps;
+        }
+        Properties p = new Properties();
+        boolean loaded = false;
+        String sep = File.separator;
+        try {
+            File user = new File(System.getProperty("user.home") + sep + ".accessibility.properties");
+            if (user.isFile()) {
+                FileInputStream in = new FileInputStream(user);
+                try {
+                    p.load(in);
+                } finally {
+                    in.close();
+                }
+                loaded = true;
+            }
+        } catch (Exception ignore) {
+        }
+        if (!loaded) {
+            try {
+                File sys = new File(System.getProperty("java.home") + sep + "lib" + sep + "accessibility.properties");
+                if (sys.isFile()) {
+                    FileInputStream in = new FileInputStream(sys);
+                    try {
+                        p.load(in);
+                    } finally {
+                        in.close();
+                    }
+                    loaded = true;
+                }
+            } catch (Exception ignore) {
+            }
+        }
+        accessibilityProps = loaded ? p : null;
+        return accessibilityProps;
+    }
+
+    private static Properties accessibilityProps;
+
+    /** Можно ли загрузить указанные классы AT системным загрузчиком. */
+    private static boolean assistiveClassResolvable(String classNames) {
+        ClassLoader cl = ClassLoader.getSystemClassLoader();
+        StringTokenizer st = new StringTokenizer(classNames, " ,");
+        while (st.hasMoreTokens()) {
+            String name = st.nextToken().trim();
+            if (name.length() == 0) {
+                continue;
+            }
+            try {
+                if (cl != null) {
+                    cl.loadClass(name);
+                } else {
+                    Class.forName(name);
+                }
+            } catch (Throwable notFound) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Результат самодиагностики AWT (пусто — всё в порядке) для web-клиента. */
+    public static String awtSelfTestReport() {
+        return awtProblem;
     }
 
     /**
@@ -155,6 +359,25 @@ public class W2200ScreenAnalyzer {
             Rectangle rect = new Rectangle(0, 0, size.width, size.height);
             return robot().createScreenCapture(rect);
         } catch (Throwable t) {
+            // Диагноз и лечение AWTError «Assistive Technology not found» /
+            // «screen magnifier» — до первого AWT-вызова слишком поздно, но
+            // Toolkit.getDefaultToolkit() в этих версиях кеширует сам toolkit
+            // ДО бросания AWTError, поэтому повтор снимка на следующем цикле
+            // обычно проходит. Здесь же расшифровываем ошибку оператору.
+            if (t instanceof AWTError && t.getMessage() != null
+                    && t.getMessage().indexOf("Assistive Technology not found") >= 0) {
+                awtProblem = "На станции включён Java Access Bridge, но его библиотека не установлена в этой JRE "
+                        + "(«полуустановка»): " + t.getMessage() + ". ПЕРВЫЙ снимок не удался; повтор на следующем цикле. "
+                        + "Лечение (одно из): (а) задать пустое системное свойство javax.accessibility.assistive_technologies "
+                        + "(уже пробуется автоматически до старта AWT); (б) переустановить Java Access Bridge под эту JRE; "
+                        + "(в) удалить строку assistive_technologies из файла accessibility.properties ("
+                        + accessibilityFileCandidates() + ").";
+            } else if (t instanceof AWTError && t.getMessage() != null
+                    && t.getMessage().indexOf("screen magnifier") >= 0) {
+                awtProblem = "Toolkit в режиме «экранной лупы» (screen_magnifier_present): " + t.getMessage();
+            } else {
+                awtProblem = String.valueOf(t);
+            }
             System.err.println("[W2200ScreenAnalyzer] capture failed: " + t);
             return null;
         }

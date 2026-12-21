@@ -49,6 +49,35 @@ public class ScreenShotSync extends Sync {
     private static final long WARN_REPEAT_MS = 30L * 60L * 1000L;
     private static final long ERR_REPEAT_MS = 30L * 60L * 1000L;
 
+    /** Время последнего отчёта «снимок не удался» на сервер (0 — ещё не было). */
+    private static volatile long lastCaptureReportMs = 0;
+    /** Повтор отчёта «снимок не удался» не чаще, чем раз в час. */
+    private static final long CAPTURE_REPORT_REPEAT_MS = 60L * 60L * 1000L;
+
+    /**
+     * Снимок экрана не удался (AWTError / headless). Текст расшифровки
+     * подготавливает W2200ScreenAnalyzer (awtSelfTestReport): что случилось
+     * и как чинить станцию. Лог — каждый цикл (троттлит STATUS), на сервер —
+     * не чаще раза в час, чтобы не заспамить ErrorLog.
+     */
+    private void reportCaptureProblemThrottled() {
+        String problem = W2200ScreenAnalyzer.awtSelfTestReport();
+        if (problem == null || problem.trim().length() == 0) {
+            problem = "Снимок экрана не удался (причина неизвестна — см. журнал клиента).";
+        }
+        web.WebServer.STATUS.logThrottled("shot-capture-failed", "ERROR",
+                "Снимок экрана W2200 не удался: " + problem);
+        long now = System.currentTimeMillis();
+        if (now - lastCaptureReportMs >= CAPTURE_REPORT_REPEAT_MS) {
+            lastCaptureReportMs = now;
+            try {
+                new utyl().SendError("Цикл скриншотов W2200: снимок экрана не удался. " + problem);
+            } catch (Throwable ignore) {
+                // SendError уже логирует свои ошибки
+            }
+        }
+    }
+
     public ScreenShotSync(String ID, String Server, int ServerPort) {
         super(ID, Server, ServerPort);
     }
@@ -90,6 +119,13 @@ public class ScreenShotSync extends Sync {
 
         // 1) анализ экрана
         W2200ScreenAnalyzer.ScreenResult res = W2200ScreenAnalyzer.analyze();
+        if (res.width == 0) {
+            // сам снимок не удался (AWTError и т.п.): расшифровка — в
+            // W2200ScreenAnalyzer.awtSelfTestReport(). Сообщаем на сервер
+            // не чаще раза в час, чтобы не заспамить ErrorLog
+            reportCaptureProblemThrottled();
+            return;
+        }
         if (res.chambers.isEmpty()) {
             // окон W2200 на экране нет (ПО камеры не запущено) — это тоже
             // полезное состояние, отправляем «нет данных»
