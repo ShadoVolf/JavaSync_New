@@ -69,6 +69,8 @@ public class ScreenShotSync extends Sync {
     private static volatile String lastSendNote = "";
     /** Результат последней отправки скриншота на сервер (для web-страницы). */
     private static volatile String lastShotNote = "";
+    /** Текст последнего ОТПРАВЛЕННОГО сообщения экрана: повтор не шлём, пока текст не изменится. */
+    private static volatile String lastMessageSent = null;
 
     /**
      * Снимок экрана не удался (AWTError / headless). Текст расшифровки
@@ -150,6 +152,7 @@ public class ScreenShotSync extends Sync {
         }
         long now = System.currentTimeMillis();
         SimpleDateFormat fmt = new SimpleDateFormat("dd.MM.yy HH:mm:ss");
+        String serial = serialNo();
 
         // 2) контроль температур по каждой камере + сборка статуса
         ArrayList statusRows = new ArrayList();
@@ -230,6 +233,7 @@ public class ScreenShotSync extends Sync {
         HashMap status = new HashMap();
         status.put("ID", ID);
         status.put("IP", utyl.getIPLocal());
+        status.put("Serial", serial);
         status.put("Type", "Sync");
         status.put("DateTime", fmt.format(new Date(now)));
         status.put("ScreenW", String.valueOf(res.width));
@@ -249,11 +253,16 @@ public class ScreenShotSync extends Sync {
             // локально сохраняем всегда: web-страница клиента показывает
             // последний скрин даже при недоступности сервера
             lastShot = res.annotatedPng;
+            String safeSerial = serial.replaceAll("[^0-9A-Za-z_-]", "");
             HashMap shot = new HashMap();
             shot.put("ID", ID);
             shot.put("IP", utyl.getIPLocal());
+            shot.put("Serial", serial);
             shot.put("DateTime", fmt.format(new Date(now)));
-            shot.put("FileName", "W2200_" + new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date(now)) + ".png");
+            // имя скриншота с серийным номером установки:
+            // W2200_76648_20261221_160530.png
+            shot.put("FileName", "W2200_" + (safeSerial.length() > 0 ? safeSerial + "_" : "")
+                    + new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date(now)) + ".png");
             shot.put("ScreenShot", res.annotatedPng);
             if (sendMap(shot, "UploadScreenShot")) {
                 lastShotSentMs = now;
@@ -269,7 +278,34 @@ public class ScreenShotSync extends Sync {
             }
         }
 
-        // 5) локальный журнал кратко
+        // 5) сообщение на экране W2200 -> предупреждение на сервер
+        //    (ErrorLog_Servlet -> ящик app_warning + ПОЧТА со статусом warning).
+        //    В письме: серийный номер установки + ТЕКСТ сообщения +
+        //    дата/время + имя файла данных (+.MDB, из заголовка окна).
+        //    Троттлинг: одно и то же сообщение не повторяется, пока висит
+        //    на экране; исчезло и появилось снова — отправится заново.
+        if (res.message != null && res.message.trim().length() >= 3) {
+            String text = res.message.trim();
+            if (!text.equals(lastMessageSent)) {
+                lastMessageSent = text;
+                String filePart = (res.dataFile != null && res.dataFile.length() > 0)
+                        ? res.dataFile + ".MDB" : "файл не распознан";
+                String msg = "Установка №" + (serial.length() > 0 ? serial : "?")
+                        + " (warning): сообщение на экране W2200: \"" + text
+                        + "\", файл " + filePart + ", " + fmt.format(new Date(now));
+                try {
+                    new utyl().SendError(msg);
+                } catch (Throwable ex) {
+                    System.err.println("[ScreenShotSync] message send failed: " + ex);
+                }
+                web.WebServer.STATUS.log("WARN", "Сообщение на экране W2200: " + text
+                        + " (файл " + filePart + ")", "W2200 screen message: " + text);
+            }
+        } else {
+            lastMessageSent = null;
+        }
+
+        // 6) локальный журнал кратко
         StringBuffer sb = new StringBuffer();
         for (int i = 0; i < statusRows.size(); i++) {
             HashMap row = (HashMap) statusRows.get(i);
@@ -327,6 +363,33 @@ public class ScreenShotSync extends Sync {
             System.err.println("[ScreenShotSync] warning/error send failed: " + ex);
         }
         web.WebServer.STATUS.log(error ? "ERROR" : "WARN", msg, msg);
+    }
+
+    /**
+     * Серийный номер установки: Sync.config «Serial#» (OptionsSync),
+     * запасной источник — RegSettings.json (LocalRegSettings, ключ Serial).
+     */
+    private String serialNo() {
+        try {
+            Object s = OptionsSync.getConfig().get("Serial#");
+            if (s != null && s.toString().trim().length() > 0) {
+                return s.toString().trim();
+            }
+        } catch (Throwable ignore) {
+        }
+        try {
+            String s = LocalRegSettings.getValue("Serial");
+            if (s != null && s.trim().length() > 0) {
+                return s.trim();
+            }
+        } catch (Throwable ignore) {
+        }
+        return "";
+    }
+
+    /** Текст последнего отправленного сообщения экрана (null — сообщения нет). */
+    public static String lastMessageSent() {
+        return lastMessageSent;
     }
 
     /** Целочисленная опция с значением по умолчанию. */

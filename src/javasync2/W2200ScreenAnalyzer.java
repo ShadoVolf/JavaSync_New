@@ -97,6 +97,14 @@ public class W2200ScreenAnalyzer {
         public List chambers = new ArrayList();
         public byte[] annotatedPng;
         public int width, height;
+        /** Текст сообщения на экране (диалог с кнопкой OK); null — сообщения нет. */
+        public String message;
+        /** Имя файла данных W2200 из заголовка окна (например "211226"); null — не распознано. */
+        public String dataFile;
+        /** Рамка сообщения на скриншоте (0 — нет). */
+        public int msgX, msgY, msgW, msgH;
+        /** Рамка имени файла в заголовке (0 — нет). */
+        public int fileX, fileY, fileW, fileH;
     }
 
     // ------------------------------------------------------------------
@@ -112,7 +120,7 @@ public class W2200ScreenAnalyzer {
         {"3", ".....", ".###.", "#...#", "....#", "....#", "..##.", "....#", "....#", "#...#", ".###.", ".....", "....."},
         {"4", "......", "......", "...#..", "..##..", "..##..", ".#.#..", ".#.#..", "#..#..", "#####.", "...#..", "...#..", "......"},
         {"5", ".....", "#####", "#....", "#....", "####.", "#...#", "....#", "....#", "#...#", ".###.", ".....", "....."},
-        {"6", "...", ".###.", "#...#", "#....", "####.", "#...#", "#...#", ".###.", "..."},
+        {"6", ".....", ".###.", "#...#", "#....", "#....", "####.", "#...#", "#...#", "#...#", ".###.", ".....", "....."},
         {"7", ".....", "#####", "....#", "...#.", "...#.", "..#..", "..#..", ".#...", ".#...", ".#...", ".....", "....."},
         {"8", ".....", ".###.", "#...#", "#...#", "#...#", ".###.", "#...#", "#...#", "#...#", ".###.", ".....", "....."},
         {"9", ".....", ".###.", "#...#", "#...#", "#...#", ".####", "....#", "....#", "#...#", ".###.", ".....", "....."},
@@ -127,8 +135,87 @@ public class W2200ScreenAnalyzer {
         {"\u00b0", "...", ".#.", "#.#", ".#.", "..."},
     };
 
+    // ------------------------------------------------------------------
+    //  Шаблоны глифов интерфейсного шрифта Windows (Segoe UI, ~8-9 px
+    //  высота: заголовки окон, диалоги, панели W-2200). Собраны с реального
+    //  скриншота станции (порог 190: текст заголовка светло-серый на
+    //  неактивном окне). Один символ может иметь НЕСКОЛЬКО вариантов
+    //  растра (чёрный текст диалогов и серый текст заголовков) —
+    //  matchGlyphT выбирает лучший по.score. Глифы «7»/«8» на скриншоте
+    //  не встретились — для заголовков используется цифровой набор
+    //  GLYPHS_DIGITS (ниже), где 7/8 взяты из шрифта полей.
+    // ------------------------------------------------------------------
+    static final String[][] GLYPHS_UI = {
+        {"-", "###"},
+        {"-", "##"},
+        {".", "#", "#"},
+        {".", "#"},
+        {"0", ".###.", "#..#.", "#...#", "#...#", "#...#", "#...#", "#..#.", ".###."},
+        {"0", ".###.", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."},
+        {"1", "..#", "###", "..#", "..#", "..#", "..#", "..#", "..#"},
+        {"1", "..#", "###", "..#", "..#", "..#", "..#", "..#", "..#", "..#"},
+        {"2", "####.", "...#.", "...#.", "...#.", "..#..", ".#...", "#....", "#####"},
+        {"2", ".###.", "#...#", "....#", "....#", "...#.", "..#..", ".#...", "#....", "#####"},
+        {"2", ".##.", "...#", "...#", "...#", "....", ".#..", "#...", "#...", "####"},
+        {"4", "...#.", "..##.", "..##.", ".#.#.", ".#.#.", "#..#.", "#####", "...#.", "...#."},
+        {"5", "####", "#...", "#...", "####", "...#", "...#", "...#", "###."},
+        {"5", "#####", "#....", "#....", "####.", "#...#", "....#", "....#", "#...#", ".###."},
+        {"6", ".###.", "##...", "#....", "####.", "#..##", "#...#", "#..##", ".###."},
+        {"6", ".###.", "#...#", "#....", "#....", "####.", "#...#", "#...#", "#...#", ".###."},
+        {"6", "..##.", ".....", "#....", "####.", "#....", "#...#", "#...#", "#..#.", ".###."},
+        {"9", ".###.", "#..#.", "#...#", "#..##", "#####", "...#.", "...#", "###.."},
+        {":", "#", "#", ".", ".", "#", "#"},
+        {":", "#", ".", ".", ".", ".", "#"},
+        {"C", ".####.", "#....#", "#.....", "#.....", "#.....", "#.....", "#.....", "#....#", ".####."},
+        {"D", "#####.", "#...##", "#....#", "#....#", "#....#", "#....#", "#...##", "####.."},
+        {"D", "####..", "#...#.", "#....#", "#....#", "#....#", "#....#", "#....#", "#...#.", "####.."},
+        {"E", "#", ".", ".", ".", ".", ".", ".", ".", "#"},
+        {"F", "#####", "#....", "#....", "####.", "#....", "#....", "#....", "#...."},
+        {"F", "#"},
+        {"K", "#..##", "#..#.", "#.#..", "##...", "###..", "#.#..", "#..#.", "#..##"},
+        {"L", "#....", "#....", "#....", "#....", "#....", "#....", "#....", "#....", "#####"},
+        {"O", "..####.", ".#...##", "#.....#", "#.....#", "#.....#", "#.....#", ".#...##", "..####."},
+        {"R", "####..", "#...#.", "#...#.", "#...#.", "####..", "#..#..", "#...#.", "#....#"},
+        {"R", "#####.", "#....#", "#....#", "#....#", "#####.", "#....#", "#....#", "#....#", "#....#"},
+        {"S", "#", ".", ".", ".", "#", "#", "#"},
+        {"T", "#"},
+        {"a", ".###.", "....#", ".####", "#...#", "#...#", ".####"},
+        {"b", "#....", "#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#", "####."},
+        {"c", ".###", "##..", "#...", "#...", "##..", ".###"},
+        {"c", ".###.", "#...#", "#....", "#....", "#...#", ".###."},
+        {"d", "....#", "....#", ".####", "##..#", "#...#", "#...#", "##..#", ".####"},
+        {"d", "....#", "....#", "....#", ".####", "#...#", "#...#", "#...#", "#...#", ".####"},
+        {"e", ".###", "#..#", "####", "#...", "##..", ".###"},
+        {"e", ".###.", "#...#", "#####", "#....", "#...#", ".###."},
+        {"f", ".#", "#.", "#.", "##", "#.", "#.", "#.", "#.", "#."},
+        {"g", ".####", "#...#", "#...#", "#...#", "#...#", ".####"},
+        {"h", "#....", "#....", "#.###", "##..#", "#...#", "#...#", "#...#", "#...#"},
+        {"h", "#....", "#....", "#....", "#.##.", "##..#", "#...#", "#...#", "#...#", "#...#"},
+        {"i", "#", ".", "#", "#", "#", "#", "#", "#"},
+        {"i", "#", ".", ".", "#", "#", "#", "#", "#", "#"},
+        {"k", "#....", "#....", "#....", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"},
+        {"l", "#", "#", "#", "#", "#", "#", "#", "#", "#"},
+        {"m", "###.##.", "#..#..#", "#..#..#", "#..#..#", "#..#..#", "#..#..#"},
+        {"n", "#.###", "##..#", "#...#", "#...#", "#...#", "#...#"},
+        {"n", "#.##.", "##..#", "#...#", "#...#", "#...#", "#...#"},
+        {"o", ".###.", "#...#", "#...#", "#...#", "#...#", ".###."},
+        {"r", "##", "#.", "#.", "#.", "#.", "#."},
+        {"s", ".##", "#..", "##.", "..#", "..#", "###"},
+        {"s", ".##.", "#..#", ".#..", "..#.", "#..#", ".##."},
+        {"t", "#.", "#.", "##", "#.", "#.", "#.", "#.", ".#"},
+        {"u", "#...#", "#...#", "#...#", "#...#", "#...#", ".####"},
+        {"u", "#...#", "#...#", "#...#", "#...#", "#..##", ".##.#"},
+        {"w", "#..#..#", "#..#..#", "#.#.#.#", "#.#.#.#", ".#...#.", ".#...#."},
+    };
+
     /** Порог бинаризации текста (тёмный текст на светлом фоне полей). */
     private static final int DARK_THRESHOLD = 130;
+    /** Порог для интерфейсного текста (светло-серый заголовок неактивного окна). */
+    private static final int UI_THRESHOLD = 190;
+    /** Порог для полей значений камер (отсекает посторонние тёмные включения). */
+    private static final int FIELD_THRESHOLD = 100;
+    /** Порог «светлого» фона окна (поиск полос заголовка/диалогов). */
+    private static final int LIGHT_THRESHOLD = 200;
     /** Порог «достаточно красный» для индикатора STOP. */
     private static final int RED_R_MIN = 140, RED_OTHER_MAX = 95;
     /** Порог «достаточно зелёный» для индикатора START. */
@@ -145,6 +232,17 @@ public class W2200ScreenAnalyzer {
     private static final int VAL_MINW = 5, VAL_MAXW = 45;
 
     private static Robot robot;
+    // Маски тёмных пикселей всего экрана: строятся ОДИН раз за цикл из
+    // массовой выборки RGB (быстрее попиксельного getRGB в десятки раз).
+    // darkLo — порог 130 (поля значений, текст диалогов); darkHi — порог
+    // 190 (светло-серый текст заголовков неактивных окон).
+    static boolean[][] darkLo;
+    private static boolean[][] darkHi;
+    /** Маска полей значений (порог 100): красный текст и чёрные подписи
+     *  читаются так же, но посторонние тёмные включения (например, рамка
+     *  аннотации, попавшая в переснимок) отсеиваются. */
+    static boolean[][] darkFld;
+    static int maskW, maskH;
     /** Статус самодиагностики AWT для web-страницы клиента (см. prepareAwt()). */
     private static volatile String awtProblem = "";
 
@@ -389,14 +487,27 @@ public class W2200ScreenAnalyzer {
      * annotatedPng — снимок даже без найденных окон.
      */
     public static ScreenResult analyze() {
-        ScreenResult res = new ScreenResult();
         BufferedImage img = captureScreen();
+        return analyze(img);
+    }
+
+    /**
+     * Анализ ГОТОВОГО снимка (без Robot): самопроверка OCR, прогон на
+     * сохранённых экранах. Кроме камер распознаёт:
+     *   - имя файла данных W2200 из заголовка окна («211226 - W-2200
+     *     [Chamber 1]» -> «211226») — светло-серый текст, порог 190;
+     *   - сообщение на экране (модальный диалог с кнопкой OK, например
+     *     «Run Finished 21-Dec-2026 16:05:29...»).
+     */
+    public static ScreenResult analyze(BufferedImage img) {
+        ScreenResult res = new ScreenResult();
         if (img == null) {
             return res;
         }
         res.width = img.getWidth();
         res.height = img.getHeight();
-        List inds = findIndicators(img);
+        buildMasks(img);
+        List inds = dedupIndicators(findIndicators(img));
         int chamberNo = 0;
         for (int i = 0; i < inds.size(); i++) {
             int[] r = (int[]) inds.get(i);
@@ -411,8 +522,68 @@ public class W2200ScreenAnalyzer {
             readChamberFields(img, ci);
             res.chambers.add(ci);
         }
-        res.annotatedPng = annotate(img, res.chambers);
+        res.dataFile = findTitleFile(img, inds, res);
+        MessageInfo mi = findPopupMessage(img);
+        if (mi != null) {
+            res.message = mi.text;
+            res.msgX = mi.x;
+            res.msgY = mi.y;
+            res.msgW = mi.w;
+            res.msgH = mi.h;
+        }
+        res.annotatedPng = annotate(img, res);
         return res;
+    }
+
+    /**
+     * Маски тёмных пикселей двух порогов из ОДНОЙ массовой выборки RGB
+     * (быстрее попиксельного getRGB на порядки: весь экран — один проход).
+     */
+    private static void buildMasks(BufferedImage img) {
+        int w = img.getWidth(), h = img.getHeight();
+        int[] rgb = img.getRGB(0, 0, w, h, null, 0, w);
+        boolean[][] lo = new boolean[h][];
+        boolean[][] hi = new boolean[h][];
+        boolean[][] fld = new boolean[h][];
+        for (int y = 0; y < h; y++) {
+            boolean[] loR = new boolean[w];
+            boolean[] hiR = new boolean[w];
+            boolean[] fdR = new boolean[w];
+            int base = y * w;
+            for (int x = 0; x < w; x++) {
+                int c = rgb[base + x];
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                if (lum < DARK_THRESHOLD) {
+                    loR[x] = true;
+                }
+                if (lum < UI_THRESHOLD) {
+                    hiR[x] = true;
+                }
+                if (lum < FIELD_THRESHOLD) {
+                    fdR[x] = true;
+                }
+            }
+            lo[y] = loR;
+            hi[y] = hiR;
+            fld[y] = fdR;
+        }
+        darkLo = lo;
+        darkHi = hi;
+        darkFld = fld;
+        maskW = w;
+        maskH = h;
+    }
+
+    /** Тёмный пиксель по маске порога 190 (интерфейсный текст). */
+    private static boolean isDarkHi(BufferedImage img, int x, int y) {
+        if (darkHi != null && x >= 0 && x < maskW && y >= 0 && y < maskH) {
+            return darkHi[y][x];
+        }
+        int c = img.getRGB(x, y);
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        int lum = (r * 77 + g * 151 + b * 28) >> 8;
+        return lum < UI_THRESHOLD;
     }
 
     /**
@@ -444,6 +615,42 @@ public class W2200ScreenAnalyzer {
             }
         });
         return out;
+    }
+
+    /**
+     * Убирает вложенные блобы ОДНОГО цвета: при некоторых масштабах
+     * STOP-знак распадается на «кольцо» и «ядро» (белая окантовка между
+     * ними) — остаётся внешний прямоугольник, иначе одна камера
+     * учитывается дважды.
+     */
+    private static List dedupIndicators(List out) {
+        List res = new ArrayList();
+        for (int i = 0; i < out.size(); i++) {
+            int[] b = (int[]) out.get(i);
+            boolean drop = false;
+            long areaB = (long) (b[2] - b[0] + 1) * (b[3] - b[1] + 1);
+            for (int j = 0; j < out.size() && !drop; j++) {
+                int[] c = (int[]) out.get(j);
+                if (i == j) {
+                    continue;
+                }
+                boolean cContainsB = c[0] <= b[0] && c[1] <= b[1] && c[2] >= b[2] && c[3] >= b[3];
+                boolean bContainsC = b[0] <= c[0] && b[1] <= c[1] && b[2] >= c[2] && b[3] >= c[3];
+                long areaC = (long) (c[2] - c[0] + 1) * (c[3] - c[1] + 1);
+                if (c[4] == b[4] && cContainsB && areaC > areaB) {
+                    // тот же цвет снаружи (кольцо/ядро STOP-знака) — внутренний лишний
+                    drop = true;
+                } else if (c[4] != b[4] && bContainsC && areaB > areaC) {
+                    // внутри b блоб ДРУГОГО цвета (рамка-декорация вокруг
+                    // индикатора, например рамка аннотации) — снаружи лишний
+                    drop = true;
+                }
+            }
+            if (!drop) {
+                res.add(b);
+            }
+        }
+        return res;
     }
 
     /** Связные области одного цвета; крупные почти-квадраты -> int[]{x0,y0,x1,y1,flag}. */
@@ -507,7 +714,7 @@ public class W2200ScreenAnalyzer {
         if (x1 - x0 < 40 || y1 - y0 < 40) {
             return;
         }
-        List rows = textLines(img, x0, y0, x1, y1);
+        List rows = textLines(darkFld, x0, y0, x1, y1, 2);
         List valueRows = new ArrayList();
         for (int i = 0; i < rows.size(); i++) {
             int[] ln = (int[]) rows.get(i);
@@ -515,7 +722,7 @@ public class W2200ScreenAnalyzer {
             if (rh < 6 || rh > 12) {
                 continue;
             }
-            List cl = clusters(img, x0, x1, ln[0], ln[1]);
+            List cl = clusters(darkFld, x0, x1, ln[0], ln[1]);
             // кластер «°C»
             int degIdx = -1;
             for (int k = 0; k < cl.size(); k++) {
@@ -554,8 +761,8 @@ public class W2200ScreenAnalyzer {
         if (valueRows.size() >= 2) {
             int[] setR = (int[]) valueRows.get(0);
             int[] actR = (int[]) valueRows.get(1);
-            ci.setText = recognize(img, setR[2], setR[0], setR[4], setR[1]);
-            ci.actualText = recognize(img, actR[2], actR[0], actR[4], actR[1]);
+            ci.setText = recognize(darkFld, setR[2], setR[0], setR[4], setR[1]);
+            ci.actualText = recognize(darkFld, actR[2], actR[0], actR[4], actR[1]);
             ci.setX = setR[2] - 4;
             ci.setY = setR[0] - 2;
             ci.setW = setR[4] - setR[2] + 9;
@@ -569,22 +776,24 @@ public class W2200ScreenAnalyzer {
         }
     }
 
-    /** Горизонтальные строки тёмных пикселей в прямоугольнике. */
-    private static List textLines(BufferedImage img, int x0, int y0, int x1, int y1) {
+    /** Горизонтальные строки тёмных пикселей в прямоугольнике (minCnt —
+     *  минимум тёмных пикселей в строке: 2 для текста полей, 15 для
+     *  заголовка окна — чтобы иконка приложения не склеивала строки). */
+    static List textLines(boolean[][] mask, int x0, int y0, int x1, int y1, int minCnt) {
         List out = new ArrayList();
         boolean inLine = false;
         int start = 0;
         for (int y = y0; y <= y1; y++) {
             int dark = 0;
             for (int x = x0; x <= x1; x++) {
-                if (isDark(img, x, y)) {
+                if (mask[y][x]) {
                     dark++;
                 }
             }
-            if (dark >= 2 && !inLine) {
+            if (dark >= minCnt && !inLine) {
                 inLine = true;
                 start = y;
-            } else if (dark < 2 && inLine) {
+            } else if (dark < minCnt && inLine) {
                 inLine = false;
                 if (y - start >= 5) {
                     out.add(new int[]{start, y - 1});
@@ -598,14 +807,14 @@ public class W2200ScreenAnalyzer {
     }
 
     /** Кластеры тёмных колонок (разделённые промежутком >= 6 px). */
-    private static List clusters(BufferedImage img, int x0, int x1, int y0, int y1) {
+    private static List clusters(boolean[][] mask, int x0, int x1, int y0, int y1) {
         List raw = new ArrayList();
         boolean inC = false;
         int st = 0;
         for (int x = x0; x <= x1; x++) {
             boolean dark = false;
             for (int y = y0; y <= y1; y++) {
-                if (isDark(img, x, y)) {
+                if (mask[y][x]) {
                     dark = true;
                     break;
                 }
@@ -637,25 +846,36 @@ public class W2200ScreenAnalyzer {
         return merged;
     }
 
-    /** Тёмный пиксель (яркость < порога). */
+    /** Тёмный пиксель (яркость < порога) — маска порога 130. */
     private static boolean isDark(BufferedImage img, int x, int y) {
+        if (darkLo != null && x >= 0 && x < maskW && y >= 0 && y < maskH) {
+            return darkLo[y][x];
+        }
         int c = img.getRGB(x, y);
         int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
         int lum = (r * 77 + g * 151 + b * 28) >> 8;
         return lum < DARK_THRESHOLD;
     }
 
+    /** Яркость пикселя (для поиска светлых полос фона окна). */
+    private static int lumAt(BufferedImage img, int x, int y) {
+        int c = img.getRGB(x, y);
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        return (r * 77 + g * 151 + b * 28) >> 8;
+    }
+
     /**
-     * Шаблонный OCR строки (сегментация по тёмным колонкам).
+     * Сегментация строки на глифы по пустым колонкам (как в recognize).
+     * Возвращает список int[]{x0, x1}.
      */
-    private static String recognize(BufferedImage img, int x0, int y0, int x1, int y1) {
-        StringBuffer sb = new StringBuffer();
+    static List clustersSingle(boolean[][] mask, int x0, int x1, int y0, int y1) {
+        List out = new ArrayList();
         boolean inSeg = false;
         int segStart = 0;
         for (int x = x0; x <= x1; x++) {
             boolean dark = false;
             for (int y = y0; y <= y1; y++) {
-                if (isDark(img, x, y)) {
+                if (mask[y][x]) {
                     dark = true;
                     break;
                 }
@@ -665,27 +885,69 @@ public class W2200ScreenAnalyzer {
                 segStart = x;
             } else if (!dark && inSeg) {
                 inSeg = false;
-                sb.append(matchGlyph(img, segStart, y0, x - 1, y1));
+                out.add(new int[]{segStart, x - 1});
             }
         }
         if (inSeg) {
-            sb.append(matchGlyph(img, segStart, y0, x1, y1));
+            out.add(new int[]{segStart, x1});
+        }
+        return out;
+    }
+
+    /**
+     * Шаблонный OCR строки шрифта ПОЛЕЙ (сегментация по тёмным колонкам).
+     */
+    private static String recognize(boolean[][] mask, int x0, int y0, int x1, int y1) {
+        StringBuffer sb = new StringBuffer();
+        List gl = clustersSingle(mask, x0, x1, y0, y1);
+        for (int k = 0; k < gl.size(); k++) {
+            int[] g = (int[]) gl.get(k);
+            sb.append(matchGlyphT(mask, g[0], y0, g[1], y1, GLYPHS, 0));
         }
         return sb.toString();
     }
 
-    /** Сопоставление глифа с шаблонами (лучшее попиксельное совпадение). */
-    private static char matchGlyph(BufferedImage img, int x0, int y0, int x1, int y1) {
+    /**
+     * OCR строки ИНТЕРФЕЙСНЫМ шрифтом (GLYPHS_UI); spaces=true — пробел
+     * вставляется при зазоре между глифами >= 4 px (граница слова).
+     */
+    static String recognizeUI(boolean[][] mask, int x0, int y0, int x1, int y1, boolean spaces) {
+        StringBuffer sb = new StringBuffer();
+        List gl = clustersSingle(mask, x0, x1, y0, y1);
+        int prevEnd = -1;
+        for (int k = 0; k < gl.size(); k++) {
+            int[] g = (int[]) gl.get(k);
+            if (spaces && prevEnd >= 0 && g[0] - prevEnd - 1 >= 4) {
+                sb.append(' ');
+            }
+            sb.append(matchGlyphT(mask, g[0], y0, g[1], y1, GLYPHS_UI, 0));
+            prevEnd = g[1];
+        }
+        return sb.toString();
+    }
+
+    /** Сопоставление глифа с шаблонами шрифта полей. */
+    private static char matchGlyph(boolean[][] mask, int x0, int y0, int x1, int y1) {
+        return matchGlyphT(mask, x0, y0, x1, y1, GLYPHS, 0);
+    }
+
+    /**
+     * Сопоставление глифа с таблицей шаблонов (лучшее попиксельное
+     * совпадение). maxScore > 0 — жёсткий предел расхождений (для
+     * цифрового набора заголовка); 0 — обычный порог gw*hgt/2 + 3.
+     */
+    static char matchGlyphT(boolean[][] mask, int x0, int y0, int x1, int y1,
+                                    String[][] table, int maxScore) {
         int gw = x1 - x0 + 1;
         int gh = y1 - y0 + 1;
-        if (gw <= 0 || gh <= 0) {
+        if (gw <= 0 || gh <= 0 || x0 < 0 || y0 < 0 || x1 >= maskW || y1 >= maskH) {
             return '?';
         }
         boolean[][] px = new boolean[gh][gw];
         int firstDark = -1, lastDark = -1;
         for (int y = 0; y < gh; y++) {
             for (int x = 0; x < gw; x++) {
-                px[y][x] = isDark(img, x0 + x, y0 + y);
+                px[y][x] = mask[y0 + y][x0 + x];
                 if (px[y][x]) {
                     if (firstDark < 0) firstDark = y;
                     lastDark = y;
@@ -698,8 +960,8 @@ public class W2200ScreenAnalyzer {
         int hgt = lastDark - firstDark + 1;
         char best = '?';
         int bestScore = Integer.MAX_VALUE;
-        for (int t = 0; t < GLYPHS.length; t++) {
-            String[] tpl = GLYPHS[t];
+        for (int t = 0; t < table.length; t++) {
+            String[] tpl = table[t];
             int tw = tpl[1].length();
             int firstTpl = firstDarkRow(tpl), lastTpl = lastDarkRow(tpl);
             int thgt = lastTpl - firstTpl + 1;
@@ -729,7 +991,8 @@ public class W2200ScreenAnalyzer {
                 }
             }
         }
-        if (bestScore > gw * hgt / 2 + 3) {
+        int cap = maxScore > 0 ? maxScore : gw * hgt / 2 + 3;
+        if (bestScore > cap) {
             return '?';
         }
         return best;
@@ -753,8 +1016,211 @@ public class W2200ScreenAnalyzer {
         return -1;
     }
 
+    /** Результат распознавания сообщения на экране. */
+    static class MessageInfo {
+        String text;
+        int x, y, w, h;
+    }
+
+    /** Цифровой набор для заголовка окна: цифры GLYPHS_UI + «7»/«8» из шрифта полей. */
+    private static final String[][] GLYPHS_DIGITS = buildDigitsTable();
+
+    private static String[][] buildDigitsTable() {
+        List l = new ArrayList();
+        for (int i = 0; i < GLYPHS_UI.length; i++) {
+            String ch = GLYPHS_UI[i][0];
+            if (ch.length() == 1 && ch.charAt(0) >= '0' && ch.charAt(0) <= '9') {
+                l.add(GLYPHS_UI[i]);
+            }
+        }
+        for (int i = 0; i < GLYPHS.length; i++) {
+            String ch = GLYPHS[i][0];
+            if (ch.equals("7") || ch.equals("8")) {
+                l.add(GLYPHS[i]);
+            }
+        }
+        return (String[][]) l.toArray(new String[0][]);
+    }
+
     /**
-     * Разбор температуры: "-40.00°C" -> -40.0; "Off°C" -> NaN.
+     * Имя файла данных W2200 из заголовка окна: «211226 - W-2200 [Chamber 1]»
+     * -> «211226» (дата YYMMDD; имя — в левом верхнем углу, до «- W»).
+     *
+     * Поиск: полоса до 160 px НАД первым индикатором камеры; в ней —
+     * «светлые полосы» (строки, где >= 50% пикселей светлее 200: фон
+     * окна; тёмный рабочий стол вокруг отсекается), внутри полосы строки
+     * текста по порогу 190 (minCnt 15 — иконка приложения слева не
+     * склеивает строки), у строки берётся ПЕРВАЯ последовательность
+     * цифр длиной >= 4 (только цифровой набор: «6» серого заголовка не
+     * путается с «b» из полного набора).
+     */
+    private static String findTitleFile(BufferedImage img, List inds, ScreenResult res) {
+        if (inds.isEmpty()) {
+            return null;
+        }
+        int[] r = (int[]) inds.get(0);
+        int ix = r[0], iy = r[1];
+        int bx0 = Math.max(0, ix - 450), bx1 = Math.min(maskW - 1, ix + 150);
+        int by0 = Math.max(0, iy - 160), by1 = Math.max(0, iy - 20);
+        if (bx1 - bx0 < 200 || by1 - by0 < 30) {
+            return null;
+        }
+        // светлые полосы
+        List bands = new ArrayList();
+        int bs = -1;
+        for (int y = by0; y <= by1; y++) {
+            int light = 0;
+            for (int x = bx0; x <= bx1; x++) {
+                if (lumAt(img, x, y) >= LIGHT_THRESHOLD) {
+                    light++;
+                }
+            }
+            boolean lightRow = light >= (bx1 - bx0 + 1) / 2;
+            if (lightRow && bs < 0) {
+                bs = y;
+            }
+            if (!lightRow && bs >= 0) {
+                if (y - bs >= 20) {
+                    bands.add(new int[]{bs, y - 1});
+                }
+                bs = -1;
+            }
+        }
+        if (bs >= 0 && by1 + 1 - bs >= 20) {
+            bands.add(new int[]{bs, by1});
+        }
+        for (int bi = 0; bi < bands.size(); bi++) {
+            int[] bd = (int[]) bands.get(bi);
+            List rows = textLines(darkHi, bx0, bd[0], bx1, bd[1], 15);
+            for (int ri = 0; ri < rows.size(); ri++) {
+                int[] ln = (int[]) rows.get(ri);
+                int rh = ln[1] - ln[0] + 1;
+                if (rh < 8 || rh > 16) {
+                    continue;
+                }
+                List gl = clustersSingle(darkHi, bx0, bx1, ln[0], ln[1]);
+                if (gl.size() < 5 || gl.size() > 40) {
+                    continue;
+                }
+                int[] idx = new int[2];
+                String digits = leadingDigitRun(darkHi, gl, ln[0], ln[1], idx);
+                if (digits != null) {
+                    int[] g0 = (int[]) gl.get(idx[0]);
+                    int[] g1 = (int[]) gl.get(idx[1]);
+                    res.fileX = g0[0] - 4;
+                    res.fileY = ln[0] - 2;
+                    res.fileW = g1[1] - g0[0] + 9;
+                    res.fileH = rh + 5;
+                    return digits;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Первая последовательность из >= 4 цифр в строке глифов (пропуская
+     * значки перед числом — иконку приложения и пр.). idxOut[0]/[1] —
+     * индексы первого/последнего глифа последовательности.
+     */
+    private static String leadingDigitRun(boolean[][] mask, List gl, int y0, int y1, int[] idxOut) {
+        String run = "";
+        int runStart = -1, runEnd = -1;
+        boolean started = false;
+        for (int k = 0; k < gl.size() && k < 12; k++) {
+            int[] g = (int[]) gl.get(k);
+            char ch = matchGlyphT(mask, g[0], y0, g[1], y1, GLYPHS_DIGITS, 12);
+            if (ch >= '0' && ch <= '9') {
+                if (!started) {
+                    started = true;
+                    runStart = k;
+                }
+                run += ch;
+                runEnd = k;
+            } else if (started) {
+                break;
+            }
+        }
+        if (run.length() >= 4) {
+            idxOut[0] = runStart;
+            idxOut[1] = runEnd;
+            return run;
+        }
+        return null;
+    }
+
+    /**
+     * Сообщение на экране W2200: модальный диалог с кнопкой OK — пара
+     * глифов «O»+«K» (ширина 5..9 / 4..7, зазор 1..4, высота 7..10) в
+     * строке, а ВЫШЕ кнопки в пределах 90 px — строка текста высотой
+     * 7..14 шириной до 400 px (например «Run Finished 21-Dec-2026
+     * 16:05:29...»). Возвращается БЛИЖАЙШАЯ к кнопке подходящая строка.
+     */
+    static MessageInfo findPopupMessage(BufferedImage img) {
+        for (int y = 0; y + 12 <= maskH; y++) {
+            for (int hh = 8; hh <= 10; hh++) {
+                List gl = clustersSingle(darkLo, 0, maskW - 1, y, y + hh);
+                if (gl.size() < 2 || gl.size() > 60) {
+                    continue;
+                }
+                for (int k = 0; k + 1 < gl.size(); k++) {
+                    int[] a = (int[]) gl.get(k);
+                    int[] b = (int[]) gl.get(k + 1);
+                    int aw = a[1] - a[0] + 1, bw = b[1] - b[0] + 1;
+                    int gap = b[0] - a[1] - 1;
+                    if (aw < 5 || aw > 9 || bw < 4 || bw > 7 || gap < 0 || gap > 4) {
+                        continue;
+                    }
+                    if (matchGlyphT(darkLo, a[0], y, a[1], y + hh, GLYPHS_UI, 0) != 'O') {
+                        continue;
+                    }
+                    if (matchGlyphT(darkLo, b[0], y, b[1], y + hh, GLYPHS_UI, 0) != 'K') {
+                        continue;
+                    }
+                    int wx0 = Math.max(0, a[0] - 300);
+                    int wx1 = Math.min(maskW - 1, b[1] + 120);
+                    List rows = textLines(darkLo, wx0, Math.max(0, y - 90), wx1, y - 6, 2);
+                    for (int ri = rows.size() - 1; ri >= 0; ri--) {
+                        int[] ln = (int[]) rows.get(ri);
+                        int mh = ln[1] - ln[0] + 1;
+                        if (mh < 7 || mh > 14) {
+                            continue;
+                        }
+                        List mgl = clustersSingle(darkLo, wx0, wx1, ln[0], ln[1]);
+                        if (mgl.isEmpty()) {
+                            continue;
+                        }
+                        int[] first = (int[]) mgl.get(0);
+                        int[] last = (int[]) mgl.get(mgl.size() - 1);
+                        if (last[1] - first[0] + 1 > 400) {
+                            continue;
+                        }
+                        String txt = recognizeUI(darkLo, first[0], ln[0], last[1], ln[1], true);
+                        int known = 0;
+                        for (int ci = 0; ci < txt.length(); ci++) {
+                            if (txt.charAt(ci) != '?') {
+                                known++;
+                            }
+                        }
+                        if (known >= 5) {
+                            MessageInfo mi = new MessageInfo();
+                            mi.text = txt;
+                            mi.x = first[0] - 4;
+                            mi.y = ln[0] - 3;
+                            mi.w = last[1] - first[0] + 9;
+                            mi.h = mh + 6;
+                            return mi;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Разбор температуры: "-40.00°C" -> -40.0; "-60.00." (хвостовая точка
+     * от символа градуса) -> -60.0; "Off°C" -> NaN.
      */
     public static double parseTemp(String text) {
         if (text == null) {
@@ -772,6 +1238,9 @@ public class W2200ScreenAnalyzer {
             } else if (seenDigit) {
                 break;
             }
+        }
+        while (num.length() > 0 && num.charAt(num.length() - 1) == '.') {
+            num.deleteCharAt(num.length() - 1);
         }
         if (!seenDigit) {
             return Double.NaN;
@@ -792,6 +1261,15 @@ public class W2200ScreenAnalyzer {
      * статуса и температур; возвращает PNG в байтах.
      */
     public static byte[] annotate(BufferedImage src, List chambers) {
+        return annotate(src, chambers, null);
+    }
+
+    /** Аннотирование с результатом анализа: + рамка сообщения и имени файла. */
+    public static byte[] annotate(BufferedImage src, ScreenResult res) {
+        return annotate(src, res.chambers, res);
+    }
+
+    private static byte[] annotate(BufferedImage src, List chambers, ScreenResult res) {
         try {
             BufferedImage img = new BufferedImage(src.getWidth(), src.getHeight(),
                     BufferedImage.TYPE_INT_RGB);
@@ -826,6 +1304,39 @@ public class W2200ScreenAnalyzer {
                 g.setColor(java.awt.Color.WHITE);
                 g.drawString(label, lx + 2, ly);
             }
+            // рамка сообщения на экране (если найдено)
+            if (res != null && res.msgW > 0) {
+                g.setColor(new java.awt.Color(0xCC0000));
+                g.setStroke(new java.awt.BasicStroke(3f));
+                g.drawRect(res.msgX, res.msgY, res.msgW, res.msgH);
+                String label = "СООБЩЕНИЕ: " + res.message;
+                int lx = res.msgX;
+                int ly = res.msgY - 8;
+                if (ly < 20) {
+                    ly = res.msgY + res.msgH + 18;
+                }
+                g.setFont(new java.awt.Font("Arial", java.awt.Font.BOLD, 16));
+                int tw = g.getFontMetrics().stringWidth(label) + 8;
+                g.setColor(new java.awt.Color(120, 0, 0, 200));
+                g.fillRect(lx - 2, ly - 18, tw, 24);
+                g.setColor(java.awt.Color.WHITE);
+                g.drawString(label, lx + 2, ly);
+            }
+            // рамка имени файла в заголовке (если найдено)
+            if (res != null && res.fileW > 0 && res.dataFile != null) {
+                g.setColor(new java.awt.Color(0x0033CC));
+                g.setStroke(new java.awt.BasicStroke(2f));
+                g.drawRect(res.fileX, res.fileY, res.fileW, res.fileH);
+                String label = "Файл: " + res.dataFile + ".MDB";
+                int lx = res.fileX;
+                int ly = res.fileY + res.fileH + 20;
+                g.setFont(new java.awt.Font("Arial", java.awt.Font.BOLD, 14));
+                int tw = g.getFontMetrics().stringWidth(label) + 8;
+                g.setColor(new java.awt.Color(0, 40, 140, 200));
+                g.fillRect(lx - 2, ly - 16, tw, 22);
+                g.setColor(java.awt.Color.WHITE);
+                g.drawString(label, lx + 2, ly);
+            }
             g.dispose();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             ImageIO.write(img, "png", bos);
@@ -836,8 +1347,16 @@ public class W2200ScreenAnalyzer {
         }
     }
 
-    /** Число с двумя знаками (для подписи). */
+    /** Число с двумя знаками (для подписи), например "-60.00". */
     private static String fmt(double v) {
-        return Double.isNaN(v) ? "?" : (Math.round(v * 100.0) / 100.0 + "");
+        if (Double.isNaN(v)) {
+            return "?";
+        }
+        double r = Math.round(v * 100.0) / 100.0;
+        try {
+            return String.format(java.util.Locale.US, "%.2f", r);
+        } catch (Throwable t) {
+            return String.valueOf(r);
+        }
     }
 }
