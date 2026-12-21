@@ -1,0 +1,291 @@
+package javasync2;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Timer;
+
+/**
+ * Периодический цикл снятия и анализа скриншотов установки W2200.
+ *
+ * Каждые ScreenShotIntervalMin минут (опция программы):
+ *   1. Снимается полный экран (java.awt.Robot).
+ *   2. W2200ScreenAnalyzer находит окна камер (индикаторы STOP/START),
+ *      распознаёт статус (Работаем/Стоим) и температуры Set/Actual.
+ *   3. Скриншот аннотируется (рамки + подписи статуса и температур).
+ *   4. Состояние камер и скриншот отправляются на сервер (сервлет
+ *      UploadScreenShot): сервер показывает их в модуле состояния
+ *      установки и её дашборде.
+ *   5. Контроль выхода на температуру (только для работающих камер):
+ *      если |Set - Actual| > dt (опция) дольше deltaTime (опция, мин) —
+ *      WARNING «Проблема с установкой температуры в камере»; если
+ *      дольше ErrorTime (опция, мин) — ERROR «Камера не выходит на
+ *      заданную температуру». Сообщения уходят через ErrorLog_Servlet
+ *      (на сервере попадают в ящик warning/error и видны в дашборде).
+ *
+ * Java 1.6.
+ */
+public class ScreenShotSync extends Sync {
+
+    /** Блокировка цикла: не даёт наложиться двум итерациям. */
+    private static final ClassConstants.CycleLock SCREEN_LOCK
+            = new ClassConstants.CycleLock("скриншотов W2200");
+
+    /** Состояние контроля температур по камерам (ключ — номер камеры). */
+    private static final HashMap DEVIATION_STATE = new HashMap();
+
+    /** Время последней успешной отправки статуса (мс; 0 — ещё не было). */
+    private static volatile long lastStatusSentMs = 0;
+    /** Время последней успешной отправки скриншота (мс; 0 — ещё не было). */
+    private static volatile long lastShotSentMs = 0;
+    /** Время последнего warning по камере (мс; ключ — Integer камера). */
+    private static final HashMap LAST_WARN_MS = new HashMap();
+    /** Время последнего error по камере (мс). */
+    private static final HashMap LAST_ERR_MS = new HashMap();
+
+    /** Не отправлять повторный warning по одной камере чаще, чем раз в N минут. */
+    private static final long WARN_REPEAT_MS = 30L * 60L * 1000L;
+    private static final long ERR_REPEAT_MS = 30L * 60L * 1000L;
+
+    public ScreenShotSync(String ID, String Server, int ServerPort) {
+        super(ID, Server, ServerPort);
+    }
+
+    @Override
+    public void run() {
+        long lockId = ClassConstants.nextLockOwner();
+        if (!SCREEN_LOCK.tryLock(lockId)) {
+            web.WebServer.STATUS.logThrottled("shot-skip", "INFO", "Цикл скриншотов пропущен: "
+                    + SCREEN_LOCK.describe());
+            return;
+        }
+        try {
+            doCycle();
+        } catch (Throwable t) {
+            //java.util.Timer умирает навсегда после необработанного исключения
+            System.err.println("[ScreenShotSync] cycle crashed: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл скриншотов аварийно завершён: " + t,
+                    "Screenshot cycle crashed: " + t);
+        } finally {
+            SCREEN_LOCK.unlock(lockId);
+        }
+    }
+
+    /** Одна итерация цикла. */
+    private void doCycle() {
+        refreshServerFields();
+        HashMap options = ClassConstants.get_Options();
+        if (options == null) {
+            options = LocalRegSettings.getOptions();
+        }
+        if (options == null) {
+            return; // опций нет — интервалы контроля неизвестны, выходим
+        }
+        int dtTenth = optInt(options, "W2200TempDT", 30);        // dt в десятых градуса, по умолчанию 3.0 °C
+        int deltaMin = optInt(options, "W2200WarnTimeMin", 10);  // deltaTime, мин
+        int errMin = optInt(options, "W2200ErrorTimeMin", 30);   // ErrorTime, мин
+        double dt = dtTenth / 10.0;
+
+        // 1) анализ экрана
+        W2200ScreenAnalyzer.ScreenResult res = W2200ScreenAnalyzer.analyze();
+        if (res.chambers.isEmpty()) {
+            // окон W2200 на экране нет (ПО камеры не запущено) — это тоже
+            // полезное состояние, отправляем «нет данных»
+            web.WebServer.STATUS.logThrottled("shot-nowindows", "INFO",
+                    "Окна W2200 на экране не найдены (ПО камеры не запущено?)");
+        }
+        long now = System.currentTimeMillis();
+        SimpleDateFormat fmt = new SimpleDateFormat("dd.MM.yy HH:mm:ss");
+
+        // 2) контроль температур по каждой камере + сборка статуса
+        ArrayList statusRows = new ArrayList();
+        boolean anyWarning = false;
+        boolean anyError = false;
+        for (int i = 0; i < res.chambers.size(); i++) {
+            W2200ScreenAnalyzer.ChamberInfo ci = (W2200ScreenAnalyzer.ChamberInfo) res.chambers.get(i);
+            String state = ci.running ? "RUN" : "STOP";
+            String alarm = "OK";
+            if (ci.running && ci.hasTemps()) {
+                double diff = Math.abs(ci.setTemp - ci.actualTemp);
+                Integer key = Integer.valueOf(ci.chamber);
+                DeviationState st = (DeviationState) DEVIATION_STATE.get(key);
+                if (st == null) {
+                    st = new DeviationState();
+                    DEVIATION_STATE.put(key, st);
+                }
+                if (diff > dt) {
+                    if (st.sinceMs == 0) {
+                        st.sinceMs = now;
+                    }
+                    long heldMin = (now - st.sinceMs) / 60000L;
+                    if (heldMin >= errMin) {
+                        alarm = "ERROR";
+                        anyError = true;
+                        String msg = "Ошибка выхода камеры " + ci.chamber
+                                + " на температуру: |Set(" + ci.setTemp + ") - Actual("
+                                + ci.actualTemp + ")| = " + Math.round(diff * 10) / 10.0
+                                + " °C > " + dt + " °C уже " + heldMin + " мин "
+                                + "(порог " + errMin + " мин)";
+                        sendOnce(key, LAST_ERR_MS, ERR_REPEAT_MS, msg, true);
+                    } else if (heldMin >= deltaMin) {
+                        alarm = "WARNING";
+                        anyWarning = true;
+                        String msg = "Внимание (warning): проблема с установкой температуры в камере "
+                                + ci.chamber + ": |Set(" + ci.setTemp + ") - Actual("
+                                + ci.actualTemp + ")| = " + Math.round(diff * 10) / 10.0
+                                + " °C > " + dt + " °C уже " + heldMin + " мин "
+                                + "(порог " + deltaMin + " мин)";
+                        sendOnce(key, LAST_WARN_MS, WARN_REPEAT_MS, msg, false);
+                    }
+                } else {
+                    // температура вышла в допуск — сброс счётчика, снимаем alarm
+                    if (st.sinceMs != 0) {
+                        st.sinceMs = 0;
+                        web.WebServer.STATUS.log("INFO", "Камера " + ci.chamber
+                                + ": температура вернулась в допуск (|Set-Actual| = "
+                                + Math.round(diff * 10) / 10.0 + " °C)",
+                                "Chamber " + ci.chamber + ": temperature back in tolerance");
+                    }
+                }
+            } else if (!ci.running) {
+                // камера остановлена — контроль температур не ведём
+                DeviationState st = (DeviationState) DEVIATION_STATE.get(Integer.valueOf(ci.chamber));
+                if (st != null) {
+                    st.sinceMs = 0;
+                }
+            }
+            // строка статуса камеры для сервера
+            HashMap row = new HashMap();
+            row.put("Camera", String.valueOf(ci.chamber));
+            row.put("Status", state);
+            row.put("Set", ci.setText == null ? "" : ci.setText);
+            row.put("Actual", ci.actualText == null ? "" : ci.actualText);
+            row.put("SetTemp", Double.isNaN(ci.setTemp) ? "" : String.valueOf(ci.setTemp));
+            row.put("ActualTemp", Double.isNaN(ci.actualTemp) ? "" : String.valueOf(ci.actualTemp));
+            row.put("Alarm", alarm);
+            row.put("DateTime", fmt.format(new Date(now)));
+            statusRows.add(row);
+        }
+
+        // 3) отправка состояния на сервер (каждый цикл)
+        HashMap status = new HashMap();
+        status.put("ID", ID);
+        status.put("IP", utyl.getIPLocal());
+        status.put("Type", "Sync");
+        status.put("DateTime", fmt.format(new Date(now)));
+        status.put("ScreenW", String.valueOf(res.width));
+        status.put("ScreenH", String.valueOf(res.height));
+        status.put("Chambers", statusRows);
+        status.put("HasWarning", anyWarning ? "1" : "0");
+        status.put("HasError", anyError ? "1" : "0");
+        if (sendMap(status, "UploadScreenShot")) {
+            lastStatusSentMs = now;
+        }
+
+        // 4) отправка скриншота (тот же сервлет, ключ ScreenShot)
+        if (res.annotatedPng != null && res.annotatedPng.length > 0) {
+            HashMap shot = new HashMap();
+            shot.put("ID", ID);
+            shot.put("IP", utyl.getIPLocal());
+            shot.put("DateTime", fmt.format(new Date(now)));
+            shot.put("FileName", "W2200_" + new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date(now)) + ".png");
+            shot.put("ScreenShot", res.annotatedPng);
+            if (sendMap(shot, "UploadScreenShot")) {
+                lastShotSentMs = now;
+                web.WebServer.STATUS.log("INFO", "Скриншот W2200 отправлен ("
+                        + (res.annotatedPng.length / 1024) + " КБ, камер: " + res.chambers.size() + ")",
+                        "W2200 screenshot sent (" + (res.annotatedPng.length / 1024) + " KB, chambers: "
+                        + res.chambers.size() + ")");
+            } else {
+                web.WebServer.STATUS.logThrottled("shot-send-fail", "ERROR",
+                        "Не удалось отправить скриншот W2200 на сервер");
+            }
+        }
+
+        // 5) локальный журнал кратко
+        StringBuffer sb = new StringBuffer();
+        for (int i = 0; i < statusRows.size(); i++) {
+            HashMap row = (HashMap) statusRows.get(i);
+            if (sb.length() > 0) {
+                sb.append("; ");
+            }
+            sb.append("камера ").append(row.get("Camera"))
+                    .append(": ").append("RUN".equals(row.get("Status")) ? "работаем" : "стоим");
+            if (row.get("Set") != null && !"".equals(row.get("Set"))) {
+                sb.append(", Set ").append(row.get("Set")).append(", Actual ").append(row.get("Actual"));
+            }
+            if (!"OK".equals(row.get("Alarm"))) {
+                sb.append(" [").append(row.get("Alarm")).append("]");
+            }
+        }
+        if (sb.length() > 0) {
+            web.WebServer.STATUS.logVerbose("INFO", "Скриншот W2200: " + sb);
+        }
+    }
+
+    /** Отправка HashMap на сервлет; true при положительном ответе. */
+    private boolean sendMap(HashMap data, String servlet) {
+        try {
+            ServletCom t = new ServletCom(servlet, server, port);
+            Object resp = t.SendData(data);
+            if (resp instanceof HashMap) {
+                Object st = ((HashMap) resp).get("Status");
+                return st != null && "True".equalsIgnoreCase(st.toString());
+            }
+            if (resp instanceof String) {
+                return "True".equalsIgnoreCase((String) resp);
+            }
+            return Boolean.TRUE.equals(resp);
+        } catch (Exception ex) {
+            System.err.println("[ScreenShotSync] send to " + servlet + " failed: " + ex);
+            return false;
+        }
+    }
+
+    /**
+     * Отправляет сообщение на сервер не чаще повтора. Error уходит через
+     * SendError (ErrorLog), warning — тоже через SendError, но с «warning»
+     * в тексте (MailBoxes на сервере классифицирует по тексту).
+     */
+    private void sendOnce(Integer camera, HashMap lastMap, long repeatMs, String msg, boolean error) {
+        Long last = (Long) lastMap.get(camera);
+        long now = System.currentTimeMillis();
+        if (last != null && now - last.longValue() < repeatMs) {
+            return; // уже отправляли недавно
+        }
+        lastMap.put(camera, Long.valueOf(now));
+        try {
+            new utyl().SendError(msg);
+        } catch (Throwable ex) {
+            System.err.println("[ScreenShotSync] warning/error send failed: " + ex);
+        }
+        web.WebServer.STATUS.log(error ? "ERROR" : "WARN", msg, msg);
+    }
+
+    /** Целочисленная опция с значением по умолчанию. */
+    private static int optInt(HashMap options, String key, int def) {
+        try {
+            return Integer.parseInt(String.valueOf(options.get(key)).trim());
+        } catch (Exception ex) {
+            return def;
+        }
+    }
+
+    /** Состояние отклонения температуры одной камеры. */
+    private static class DeviationState {
+        /** Момент, с которого |Set-Actual| > dt (0 — отклонения нет). */
+        long sinceMs = 0;
+    }
+
+    /** Время последней успешной отправки статуса (для web-страницы клиента). */
+    public static long lastStatusSentMs() {
+        return lastStatusSentMs;
+    }
+
+    /** Время последней успешной отправки скриншота. */
+    public static long lastShotSentMs() {
+        return lastShotSentMs;
+    }
+}

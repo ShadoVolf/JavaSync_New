@@ -27,6 +27,8 @@ public class SyncController {
     private static Timer runsTimer;
     /** Таймер настроек/профилей (syncSetupFiles). */
     private static Timer setupTimer;
+    /** Таймер скриншотов W2200 (ScreenShotSync). */
+    private static Timer shotTimer;
 
     private static volatile boolean running = false;
     /** Английский близнец lastResult для консольного лога. */
@@ -94,9 +96,11 @@ public class SyncController {
         cancelTimer(syncTimer);
         cancelTimer(runsTimer);
         cancelTimer(setupTimer);
+        cancelTimer(shotTimer);
         syncTimer = null;
         runsTimer = null;
         setupTimer = null;
+        shotTimer = null;
         running = false;
         lastStopMs = System.currentTimeMillis();
         if (wasRunning) {
@@ -217,9 +221,11 @@ public class SyncController {
         cancelTimer(syncTimer);
         cancelTimer(runsTimer);
         cancelTimer(setupTimer);
+        cancelTimer(shotTimer);
         syncTimer = null;
         runsTimer = null;
         setupTimer = null;
+        shotTimer = null;
 
         int startedCycles = 0;
         String startError = "";
@@ -272,6 +278,37 @@ public class SyncController {
             startError = String.valueOf(ex);
             web.WebServer.STATUS.log("ERROR", "Запуск SyncFiles: " + ex,
                     "SyncFiles start: " + ex);
+        }
+
+        // Скриншоты W2200: цикл ScreenShotSync (анализ камер + отправка
+        // на сервер). Включается опцией ScreenShotSyncronization=1; период —
+        // ScreenShotIntervalMin (мин, по умолчанию 5). Первая итерация —
+        // через 10 секунд после старта, чтобы не мешать старту синхронизации.
+        String shotEnabled = String.valueOf(options.get("ScreenShotSyncronization"));
+        if ("1".equals(shotEnabled)) {
+            int shotMin;
+            try {
+                shotMin = Integer.parseInt(String.valueOf(options.get("ScreenShotIntervalMin")).trim());
+                if (shotMin < 1) {
+                    shotMin = 1;
+                }
+            } catch (Exception ex) {
+                shotMin = 5;
+            }
+            try {
+                shotTimer = new Timer();
+                shotTimer.schedule(new ScreenShotSync(id, serverIP, serverPort),
+                        10000L, shotMin * 60L * 1000L);
+                startedCycles++;
+                web.WebServer.STATUS.log("INFO", "Цикл скриншотов W2200 запущен "
+                        + "(каждые " + shotMin + " мин)",
+                        "W2200 screenshot cycle started (every " + shotMin + " min)");
+            } catch (Exception ex) {
+                shotTimer = null;
+                startError = String.valueOf(ex);
+                web.WebServer.STATUS.log("ERROR", "Запуск ScreenShotSync: " + ex,
+                        "ScreenShotSync start: " + ex);
+            }
         }
 
         if (startedCycles == 0) {
