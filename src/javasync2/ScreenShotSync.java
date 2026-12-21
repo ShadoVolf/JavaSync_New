@@ -54,6 +54,22 @@ public class ScreenShotSync extends Sync {
     /** Повтор отчёта «снимок не удался» не чаще, чем раз в час. */
     private static final long CAPTURE_REPORT_REPEAT_MS = 60L * 60L * 1000L;
 
+    // ===== Данные последнего цикла для web-страницы «Состояние W2200» =====
+    // Публикация volatile-ссылками: цикл пишет в потоке Timer, web-страница
+    // клиента читает в другом потоке (com.sun.net.httpserver).
+    /** Состояние камер последнего цикла (копия statusRows; пуст — данных нет). */
+    private static volatile ArrayList lastChambers = new ArrayList();
+    /** Последний аннотированный скриншот (PNG; null — ещё не снимали). */
+    private static volatile byte[] lastShot = null;
+    /** Момент последнего цикла анализа экрана (мс; 0 — циклов не было). */
+    private static volatile long lastCycleMs = 0;
+    /** Время последнего цикла строкой (dd.MM.yy HH:mm:ss). */
+    private static volatile String lastCycleTime = "";
+    /** Результат последней отправки состояния на сервер (для web-страницы). */
+    private static volatile String lastSendNote = "";
+    /** Результат последней отправки скриншота на сервер (для web-страницы). */
+    private static volatile String lastShotNote = "";
+
     /**
      * Снимок экрана не удался (AWTError / headless). Текст расшифровки
      * подготавливает W2200ScreenAnalyzer (awtSelfTestReport): что случилось
@@ -205,6 +221,11 @@ public class ScreenShotSync extends Sync {
             statusRows.add(row);
         }
 
+        // снимок состояния для web-страницы клиента (публикация volatile-ссылкой)
+        lastChambers = new ArrayList(statusRows);
+        lastCycleMs = now;
+        lastCycleTime = fmt.format(new Date(now));
+
         // 3) отправка состояния на сервер (каждый цикл)
         HashMap status = new HashMap();
         status.put("ID", ID);
@@ -218,10 +239,16 @@ public class ScreenShotSync extends Sync {
         status.put("HasError", anyError ? "1" : "0");
         if (sendMap(status, "UploadScreenShot")) {
             lastStatusSentMs = now;
+            lastSendNote = "отправлено (" + statusRows.size() + " камер)";
+        } else {
+            lastSendNote = "не удалось отправить";
         }
 
         // 4) отправка скриншота (тот же сервлет, ключ ScreenShot)
         if (res.annotatedPng != null && res.annotatedPng.length > 0) {
+            // локально сохраняем всегда: web-страница клиента показывает
+            // последний скрин даже при недоступности сервера
+            lastShot = res.annotatedPng;
             HashMap shot = new HashMap();
             shot.put("ID", ID);
             shot.put("IP", utyl.getIPLocal());
@@ -230,11 +257,13 @@ public class ScreenShotSync extends Sync {
             shot.put("ScreenShot", res.annotatedPng);
             if (sendMap(shot, "UploadScreenShot")) {
                 lastShotSentMs = now;
+                lastShotNote = "отправлен (" + (res.annotatedPng.length / 1024) + " КБ)";
                 web.WebServer.STATUS.log("INFO", "Скриншот W2200 отправлен ("
                         + (res.annotatedPng.length / 1024) + " КБ, камер: " + res.chambers.size() + ")",
                         "W2200 screenshot sent (" + (res.annotatedPng.length / 1024) + " KB, chambers: "
                         + res.chambers.size() + ")");
             } else {
+                lastShotNote = "не удалось отправить";
                 web.WebServer.STATUS.logThrottled("shot-send-fail", "ERROR",
                         "Не удалось отправить скриншот W2200 на сервер");
             }
@@ -323,5 +352,35 @@ public class ScreenShotSync extends Sync {
     /** Время последней успешной отправки скриншота. */
     public static long lastShotSentMs() {
         return lastShotSentMs;
+    }
+
+    /** Состояние камер последнего цикла (для web-страницы клиента). */
+    public static ArrayList lastChambers() {
+        return lastChambers;
+    }
+
+    /** Последний аннотированный скриншот (PNG; null — ещё не снимали). */
+    public static byte[] lastShot() {
+        return lastShot;
+    }
+
+    /** Момент последнего цикла анализа экрана (мс; 0 — циклов не было). */
+    public static long lastCycleMs() {
+        return lastCycleMs;
+    }
+
+    /** Время последнего цикла строкой (dd.MM.yy HH:mm:ss). */
+    public static String lastCycleTime() {
+        return lastCycleTime;
+    }
+
+    /** Результат последней отправки состояния на сервер. */
+    public static String lastSendNote() {
+        return lastSendNote;
+    }
+
+    /** Результат последней отправки скриншота на сервер. */
+    public static String lastShotNote() {
+        return lastShotNote;
     }
 }

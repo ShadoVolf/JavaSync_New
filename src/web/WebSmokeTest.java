@@ -313,6 +313,61 @@ public class WebSmokeTest {
         // убираем тестовый ServerSettings.json, чтобы не мешал другим запускам
         javasync2.ServerSettings.getFile().delete();
 
+        // 32. Страница «Состояние W2200» (локальные данные цикла ScreenShotSync)
+        String w2200 = get(base + "/w2200", cookie);
+        check(w2200.contains("Состояние установки W2200"), "w2200 page title");
+        check(w2200.contains("Камеры (распознавание экрана)"), "w2200 cameras panel");
+        check(w2200.contains("Данных ещё нет"), "w2200 empty state before first cycle");
+        check(w2200.contains("Скриншот ещё не снят"), "w2200 shot placeholder before first cycle");
+        check(w2200.contains(">W2200</a>"), "nav has w2200 link");
+        check(dash.contains("href=\"/w2200\""), "dashboard nav has w2200 link");
+        int shotCode = getCode(base + "/w2200/shot.png", cookie);
+        check(shotCode == 404, "w2200 shot 404 before first cycle");
+        int w2200Anon = getCode(base + "/w2200", null);
+        check(w2200Anon == 302, "w2200 requires session");
+
+        // 33. Страница W2200 с данными последнего цикла (поля приватные и
+        // заполняются только реальным циклом — подставляем через reflection)
+        try {
+            Class<?> cls = Class.forName("javasync2.ScreenShotSync");
+            java.lang.reflect.Field fCh = cls.getDeclaredField("lastChambers");
+            fCh.setAccessible(true);
+            java.util.ArrayList rows = new java.util.ArrayList();
+            HashMap r1 = new HashMap();
+            r1.put("Camera", "1");
+            r1.put("Status", "RUN");
+            r1.put("Set", "50.0");
+            r1.put("Actual", "51.2");
+            r1.put("SetTemp", "50.0");
+            r1.put("ActualTemp", "51.2");
+            r1.put("Alarm", "WARNING");
+            r1.put("DateTime", "21.12.26 12:00:00");
+            rows.add(r1);
+            fCh.set(null, rows);
+            java.lang.reflect.Field fMs = cls.getDeclaredField("lastCycleMs");
+            fMs.setAccessible(true);
+            fMs.setLong(null, System.currentTimeMillis());
+            java.lang.reflect.Field fT = cls.getDeclaredField("lastCycleTime");
+            fT.setAccessible(true);
+            fT.set(null, "21.12.26 12:00:00");
+            // фейковый PNG (байты как есть): страница должна дать ссылку /w2200/shot.png
+            java.lang.reflect.Field fShot = cls.getDeclaredField("lastShot");
+            fShot.setAccessible(true);
+            fShot.set(null, new byte[]{(byte) 0x89, 'P', 'N', 'G', 1, 2, 3, 4});
+            String w2200b = get(base + "/w2200", cookie);
+            check(w2200b.contains("Камера 1"), "w2200 shows camera row");
+            check(w2200b.contains("Работаем"), "w2200 run badge");
+            check(w2200b.contains("badge-warn"), "w2200 warning badge class");
+            check(w2200b.contains("1.2"), "w2200 diff column");
+            check(w2200b.contains("/w2200/shot.png"), "w2200 shot link with data");
+            String[] shotResp = getWithContentType(base + "/w2200/shot.png", cookie);
+            check(shotResp[1].startsWith("image/png"), "w2200 shot served as image/png");
+            String dash3 = get(base + "/", cookie);
+            check(dash3.contains("Камеры W2200 работают"), "dashboard w2200 card rendered");
+        } catch (Throwable t) {
+            check(false, "reflection data test: " + t);
+        }
+
         System.out.println("ALL CHECKS DONE");
         WebServer.stop();
         System.exit(0);

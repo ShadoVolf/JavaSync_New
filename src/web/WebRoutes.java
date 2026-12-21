@@ -207,6 +207,19 @@ public class WebRoutes {
                 html(t, WebHandlers.configPage(user));
             } else if (path.equals("/log")) {
                 html(t, WebHandlers.logPage(user));
+            } else if (path.equals("/w2200")) {
+                html(t, WebHandlers.w2200Page(user));
+            } else if (path.equals("/w2200/shot.png")) {
+                //Последний аннотированный скриншот W2200 (PNG из данных
+                //последнего цикла ScreenShotSync); сессию уже проверили выше
+                byte[] shot = javasync2.ScreenShotSync.lastShot();
+                if (shot == null || shot.length == 0) {
+                    out(t, 404, "text/plain; charset=utf-8",
+                            "Скриншот ещё не снят: цикл ScreenShotSync не выполнялся".getBytes("UTF-8"));
+                    return;
+                }
+                t.getResponseHeaders().set("Cache-Control", "no-store");
+                out(t, 200, "image/png", shot);
             } else if (path.equals("/static/style.css")) {
                 css(t, CSS.STYLE);
             } else {

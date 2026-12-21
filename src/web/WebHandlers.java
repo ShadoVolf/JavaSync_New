@@ -34,6 +34,7 @@ public class WebHandlers {
                 + "<div class=\"brand\">JavaSync2<span class=\"brand-sub\">" + WebServer.esc(brandSub) + "</span></div>"
                 + "<nav class=\"nav\">"
                 + "<a href=\"/\"" + ("dashboard".equals(page) ? " class=\"active\"" : "") + ">Обзор</a>"
+                + "<a href=\"/w2200\"" + ("w2200".equals(page) ? " class=\"active\"" : "") + ">W2200</a>"
                 + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
                 + "<a href=\"/files\"" + ("files".equals(page) ? " class=\"active\"" : "") + ">Файлы</a>"
                 + "<a href=\"/settings\"" + ("settings".equals(page) ? " class=\"active\"" : "") + ">Настройки</a>"
@@ -94,6 +95,7 @@ public class WebHandlers {
                 + "<div class=\"cards\">"
                 + (WebServer.serialNumber().length() > 0
                         ? card("№ " + WebServer.serialNumber(), "Серийный номер установки") : "")
+                + w2200Card()
                 + card(dirs.get("queue") == null ? "—" : String.valueOf(dirs.get("queue")), "Файлов в очереди")
                 + card(String.valueOf(m.get("total_sent")), "Отправлено всего")
                 + card(String.valueOf(m.get("total_errors")), "Ошибок всего")
@@ -154,6 +156,145 @@ public class WebHandlers {
     static String card(String value, String label) {
         return "<div class=\"card\"><div class=\"card-value\">" + WebServer.esc(value) + "</div>"
                 + "<div class=\"card-label\">" + WebServer.esc(label) + "</div></div>";
+    }
+
+    /** Карточка «Камеры W2200» для страницы «Обзор» (пустая, если данных нет). */
+    static String w2200Card() {
+        ArrayList ch = javasync2.ScreenShotSync.lastChambers();
+        if (ch.isEmpty()) {
+            return "";
+        }
+        int run = 0, warn = 0, err = 0;
+        for (int i = 0; i < ch.size(); i++) {
+            HashMap r = (HashMap) ch.get(i);
+            if ("RUN".equalsIgnoreCase(String.valueOf(r.get("Status")))) {
+                run++;
+            }
+            String a = String.valueOf(r.get("Alarm")).toUpperCase();
+            if ("ERROR".equals(a)) {
+                err++;
+            } else if ("WARNING".equals(a)) {
+                warn++;
+            }
+        }
+        String extra = err > 0 ? ", ошибок: " + err
+                : (warn > 0 ? ", warning: " + warn : "");
+        return card(run + " из " + ch.size(), "Камеры W2200 работают" + extra);
+    }
+
+    // ------------------------------------------------------------- /w2200
+
+    /**
+     * Страница «Состояние W2200»: локальные данные последнего цикла
+     * ScreenShotSync — распознанные камеры (Работаем/Стоим, Set/Actual,
+     * Alarm) и последний аннотированный скриншот экрана установки.
+     * Источник данных — static-поля javasync2.ScreenShotSync.
+     */
+    static String w2200Page(String username) {
+        ArrayList ch = javasync2.ScreenShotSync.lastChambers();
+        byte[] shot = javasync2.ScreenShotSync.lastShot();
+        long cycleMs = javasync2.ScreenShotSync.lastCycleMs();
+
+        // ---- таблица камер ----
+        StringBuffer cams = new StringBuffer();
+        cams.append("<table class=\"table\">"
+                + "<thead><tr><th>Камера</th><th>Статус</th><th>Set</th><th>Actual</th>"
+                + "<th>|Set-Actual|</th><th>Тревога</th><th>Время</th></tr></thead><tbody>");
+        if (ch.isEmpty()) {
+            String why = cycleMs > 0
+                    ? "Окна W2200 на экране не найдены (ПО камеры не запущено?) — см. журнал"
+                    : "Данных ещё нет: цикл скриншотов W2200 не выполнялся — см. журнал";
+            cams.append("<tr><td colspan=\"7\" class=\"empty\">" + WebServer.esc(why) + "</td></tr>");
+        } else {
+            for (int i = 0; i < ch.size(); i++) {
+                HashMap r = (HashMap) ch.get(i);
+                boolean run = "RUN".equalsIgnoreCase(String.valueOf(r.get("Status")));
+                String alarm = String.valueOf(r.get("Alarm")).toUpperCase();
+                String alarmBadge;
+                if ("ERROR".equals(alarm)) {
+                    alarmBadge = "<span class=\"badge badge-error\">ERROR</span>";
+                } else if ("WARNING".equals(alarm)) {
+                    alarmBadge = "<span class=\"badge badge-warn\">WARNING</span>";
+                } else {
+                    alarmBadge = "<span class=\"badge badge-ok\">OK</span>";
+                }
+                String set = nvlStr(r.get("Set"));
+                String act = nvlStr(r.get("Actual"));
+                String diff = "—";
+                try {
+                    double s = Double.parseDouble(String.valueOf(r.get("SetTemp")));
+                    double a = Double.parseDouble(String.valueOf(r.get("ActualTemp")));
+                    diff = String.valueOf(Math.round(Math.abs(s - a) * 10) / 10.0);
+                } catch (NumberFormatException ex) {
+                    // температуры не распознаны - прочерк
+                }
+                cams.append("<tr><td class=\"nowrap\">Камера " + WebServer.esc(String.valueOf(r.get("Camera"))) + "</td>")
+                        .append("<td>" + (run ? "<span class=\"badge badge-ok\">Работаем</span>"
+                                : "<span class=\"badge badge-error\">Стоим</span>") + "</td>")
+                        .append("<td class=\"nowrap\">" + WebServer.esc(set) + "</td>")
+                        .append("<td class=\"nowrap\">" + WebServer.esc(act) + "</td>")
+                        .append("<td class=\"nowrap\">" + WebServer.esc(diff) + "</td>")
+                        .append("<td>" + alarmBadge + "</td>")
+                        .append("<td class=\"nowrap\">" + WebServer.esc(String.valueOf(r.get("DateTime"))) + "</td></tr>");
+            }
+        }
+        cams.append("</tbody></table>");
+
+        // ---- последний скриншот ----
+        String shotHtml;
+        if (shot != null && shot.length > 0) {
+            shotHtml = "<a href=\"/w2200/shot.png\" target=\"_blank\" title=\"Открыть в полном размере\">"
+                    + "<img src=\"/w2200/shot.png\" alt=\"Скриншот W2200\" class=\"shot-img\"></a>"
+                    + "<div class=\"muted\" style=\"margin-top:8px\">Снят: "
+                    + WebServer.esc(javasync2.ScreenShotSync.lastCycleTime())
+                    + " · размер " + WebServer.fmtBytes(shot.length)
+                    + " · клик открывает полноразмерный PNG (аннотирован рамками и подписями статуса/температур)</div>";
+        } else {
+            shotHtml = "<div style=\"text-align:center;color:var(--muted);padding:24px 0\">"
+                    + "Скриншот ещё не снят — появится после первого цикла ScreenShotSync "
+                    + "(интервал — опция ScreenShotIntervalMin)</div>";
+        }
+
+        // ---- отправка на сервер ----
+        String infoRows = ""
+                + kv("Последний цикл анализа экрана", cycleMs > 0
+                        ? WebServer.fmtDateTime(cycleMs) : "—")
+                + kv("Отправка состояния на сервер",
+                        noteWithTime(javasync2.ScreenShotSync.lastSendNote(),
+                                javasync2.ScreenShotSync.lastStatusSentMs()))
+                + kv("Отправка скриншота на сервер",
+                        noteWithTime(javasync2.ScreenShotSync.lastShotNote(),
+                                javasync2.ScreenShotSync.lastShotSentMs()));
+
+        String body = ""
+                + "<div class=\"page-head\"><h1>Состояние установки W2200</h1>"
+                + "<span class=\"muted\">данные клиента (последний цикл ScreenShotSync), обновление каждые 30 с</span></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Камеры (распознавание экрана)</div>"
+                + cams.toString() + "</div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Отправка на сервер</div>"
+                + "<table class=\"kv\">" + infoRows + "</table></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Последний скриншот экрана установки</div>"
+                + shotHtml + "</div>";
+
+        String script = "<script>\n"
+                + "setTimeout(function(){window.location.reload(true);},30000);\n"
+                + "</script>";
+        return page("Состояние W2200", "w2200", username, body, script);
+    }
+
+    /** «текст (время)» для строк отправки; пустой текст — «ещё не выполнялась». */
+    static String noteWithTime(String note, long ms) {
+        String n = note == null ? "" : note;
+        if (n.length() == 0) {
+            return "ещё не выполнялась";
+        }
+        return ms > 0 ? n + " (" + WebServer.fmtDateTime(ms) + ")" : n;
+    }
+
+    /** Значение HashMap как строка; пустое/«null» — прочерк. */
+    static String nvlStr(Object o) {
+        String s = o == null ? "" : String.valueOf(o);
+        return ("null".equals(s) || s.length() == 0) ? "—" : s;
     }
 
     static String kv(String k, String v) {
