@@ -245,6 +245,22 @@ public class WebRoutes {
                 }
                 t.getResponseHeaders().set("Cache-Control", "no-store");
                 out(t, 200, "image/png", shot);
+            } else if (path.equals("/kh7700")) {
+                //Страница «Состояние KH7700» (локальные данные последнего
+                //цикла KH7700ShotSync — состояние единственной камеры
+                //установки); сессия уже проверена выше
+                html(t, WebHandlers.kh7700Page(user));
+            } else if (path.equals("/kh7700/shot.png")) {
+                //Последний аннотированный скриншот KH7700 (PNG из данных
+                //последнего цикла KH7700ShotSync); сессия уже проверена выше
+                byte[] shot = javasync2.KH7700ShotSync.lastShot();
+                if (shot == null || shot.length == 0) {
+                    out(t, 404, "text/plain; charset=utf-8",
+                            "Скриншот ещё не снят: цикл ScreenShotSync не выполнялся".getBytes("UTF-8"));
+                    return;
+                }
+                t.getResponseHeaders().set("Cache-Control", "no-store");
+                out(t, 200, "image/png", shot);
             } else if (path.equals("/static/style.css")) {
                 css(t, CSS.STYLE);
             } else {

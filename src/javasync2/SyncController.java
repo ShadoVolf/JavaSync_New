@@ -280,7 +280,8 @@ public class SyncController {
                     "SyncFiles start: " + ex);
         }
 
-        // Скриншоты W2200: цикл ScreenShotSync (анализ камер + отправка
+        // Скриншоты W2200/KH7700: цикл ScreenShotSync (анализ камер W2200,
+        // при их отсутствии — KH7700 (одна камера на установку) + отправка
         // на сервер). Включается опцией ScreenShotSyncronization=1; период —
         // ScreenShotIntervalMin (мин, по умолчанию 5). Первая итерация —
         // через 10 секунд после старта, чтобы не мешать старту синхронизации.
@@ -300,9 +301,9 @@ public class SyncController {
                 shotTimer.schedule(new ScreenShotSync(id, serverIP, serverPort),
                         10000L, shotMin * 60L * 1000L);
                 startedCycles++;
-                web.WebServer.STATUS.log("INFO", "Цикл скриншотов W2200 запущен "
+                web.WebServer.STATUS.log("INFO", "Цикл скриншотов W2200/KH7700 запущен "
                         + "(каждые " + shotMin + " мин)",
-                        "W2200 screenshot cycle started (every " + shotMin + " min)");
+                        "W2200/KH7700 screenshot cycle started (every " + shotMin + " min)");
             } catch (Exception ex) {
                 shotTimer = null;
                 startError = String.valueOf(ex);

@@ -370,6 +370,61 @@ public class WebSmokeTest {
             check(false, "reflection data test: " + t);
         }
 
+        // 33a. Страница «Состояние KH7700» (локальные данные цикла
+        // KH7700ShotSync — у установки KH7700 одна камера, ACTIVE/PASSIVE)
+        String kh7700 = get(base + "/kh7700", cookie);
+        check(kh7700.contains("Состояние установки KH7700"), "kh7700 page title");
+        check(kh7700.contains("Камера (распознавание экрана"), "kh7700 camera panel");
+        check(kh7700.contains("Данных ещё нет"), "kh7700 empty state before first cycle");
+        check(kh7700.contains("Скриншот ещё не снят"), "kh7700 shot placeholder before first cycle");
+        check(kh7700.contains(">KH7700</a>"), "nav has kh7700 link");
+        check(dash.contains("href=\"/kh7700\""), "dashboard nav has kh7700 link");
+        int khShotCode = getCode(base + "/kh7700/shot.png", cookie);
+        check(khShotCode == 404, "kh7700 shot 404 before first cycle");
+        int khAnon = getCode(base + "/kh7700", null);
+        check(khAnon == 302, "kh7700 requires session");
+        // с данными последнего цикла (поля приватные, заполняются только
+        // реальным циклом — подставляем через reflection)
+        try {
+            Class<?> cls = Class.forName("javasync2.KH7700ShotSync");
+            setStaticField(cls, "lastState", "ACTIVE");
+            setStaticField(cls, "lastStateRu", "Измерение (ACTIVE)");
+            setStaticField(cls, "lastTempText", "-4.99 C");
+            setStaticField(cls, "lastTempValue", Double.valueOf(-4.99));
+            setStaticField(cls, "lastDataFile", "211226-q");
+            setStaticField(cls, "lastCycleMs", Long.valueOf(System.currentTimeMillis()));
+            setStaticField(cls, "lastCycleTime", "21.12.26 12:00:00");
+            // фейковый PNG (байты как есть): страница должна дать ссылку /kh7700/shot.png
+            setStaticField(cls, "lastShot", new byte[]{(byte) 0x89, 'P', 'N', 'G', 1, 2, 3, 4});
+            String kh7700b = get(base + "/kh7700", cookie);
+            check(kh7700b.contains("Измерение (ACTIVE)"), "kh7700 active badge");
+            check(kh7700b.contains("Камера 1 (одна на установку)"), "kh7700 single camera row");
+            check(kh7700b.contains("-4.99 C"), "kh7700 temp shown");
+            check(kh7700b.contains("211226-q"), "kh7700 data file shown");
+            check(kh7700b.contains("/kh7700/shot.png"), "kh7700 shot link with data");
+            String[] khShotResp = getWithContentType(base + "/kh7700/shot.png", cookie);
+            check(khShotResp[1].startsWith("image/png"), "kh7700 shot served as image/png");
+            String dash4 = get(base + "/", cookie);
+            check(dash4.contains("Камера KH7700"), "dashboard kh7700 card rendered");
+            check(dash4.contains("Измерение"), "dashboard kh7700 card state");
+        } catch (Throwable t) {
+            check(false, "kh7700 reflection data test: " + t);
+        }
+        // PASSIVE: состояние ожидания без значений
+        try {
+            Class<?> cls = Class.forName("javasync2.KH7700ShotSync");
+            setStaticField(cls, "lastState", "PASSIVE");
+            setStaticField(cls, "lastStateRu", "Ожидание (PASSIVE)");
+            setStaticField(cls, "lastTempText", "");
+            setStaticField(cls, "lastDataFile", "");
+            String kh7700c = get(base + "/kh7700", cookie);
+            check(kh7700c.contains("Ожидание (PASSIVE)"), "kh7700 passive badge");
+            String dash5 = get(base + "/", cookie);
+            check(dash5.contains("Ожидание"), "dashboard kh7700 passive card");
+        } catch (Throwable t) {
+            check(false, "kh7700 passive reflection test: " + t);
+        }
+
         // 34. Файлы: скачивание из настроенных каталогов и загрузка в
         // SetupFileDirectory (белый список расширений, только админ)
         try {
@@ -613,6 +668,13 @@ public class WebSmokeTest {
         if (!cond) {
             System.exit(1);
         }
+    }
+
+    /** Запись значения в private static-поле (данные «последнего цикла»). */
+    static void setStaticField(Class<?> cls, String name, Object value) throws Exception {
+        java.lang.reflect.Field f = cls.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(null, value);
     }
 
     static String get(String url, String cookie) throws Exception {

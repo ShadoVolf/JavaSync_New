@@ -35,6 +35,7 @@ public class WebHandlers {
                 + "<nav class=\"nav\">"
                 + "<a href=\"/\"" + ("dashboard".equals(page) ? " class=\"active\"" : "") + ">Обзор</a>"
                 + "<a href=\"/w2200\"" + ("w2200".equals(page) ? " class=\"active\"" : "") + ">W2200</a>"
+                + "<a href=\"/kh7700\"" + ("kh7700".equals(page) ? " class=\"active\"" : "") + ">KH7700</a>"
                 + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
                 + "<a href=\"/files\"" + ("files".equals(page) ? " class=\"active\"" : "") + ">Файлы</a>"
                 + "<a href=\"/settings\"" + ("settings".equals(page) ? " class=\"active\"" : "") + ">Настройки</a>"
@@ -96,6 +97,7 @@ public class WebHandlers {
                 + (WebServer.serialNumber().length() > 0
                         ? card("№ " + WebServer.serialNumber(), "Серийный номер установки") : "")
                 + w2200Card()
+                + kh7700Card()
                 + card(dirs.get("queue") == null ? "—" : String.valueOf(dirs.get("queue")), "Файлов в очереди")
                 + card(String.valueOf(m.get("total_sent")), "Отправлено всего")
                 + card(String.valueOf(m.get("total_errors")), "Ошибок всего")
@@ -180,6 +182,106 @@ public class WebHandlers {
         String extra = err > 0 ? ", ошибок: " + err
                 : (warn > 0 ? ", warning: " + warn : "");
         return card(run + " из " + ch.size(), "Камеры W2200 работают" + extra);
+    }
+
+    /** Карточка «Камера KH7700» для страницы «Обзор» (пустая, если данных нет). */
+    static String kh7700Card() {
+        String state = javasync2.KH7700ShotSync.lastState();
+        if (state.length() == 0) {
+            return "";
+        }
+        boolean run = "ACTIVE".equals(state);
+        String extra = "";
+        if (run) {
+            String temp = javasync2.KH7700ShotSync.lastTempText();
+            if (temp.length() > 0) {
+                extra = ", камера " + temp;
+            }
+        }
+        return card(run ? "Измерение" : "Ожидание", "Камера KH7700" + extra);
+    }
+
+    // ------------------------------------------------------------- /kh7700
+
+    /**
+     * Страница «Состояние KH7700»: локальные данные последнего цикла
+     * KH7700ShotSync — состояние единственной камеры установки (ACTIVE —
+     * измерение идёт / PASSIVE — ожидание; у установки KH7700 только одна
+     * камера), температура камеры, файл данных и последний аннотированный
+     * скриншот экрана установки. Источник — static-поля
+     * javasync2.KH7700ShotSync.
+     */
+    static String kh7700Page(String username) {
+        String state = javasync2.KH7700ShotSync.lastState();
+        byte[] shot = javasync2.KH7700ShotSync.lastShot();
+        long cycleMs = javasync2.KH7700ShotSync.lastCycleMs();
+
+        // ---- таблица состояния камеры ----
+        StringBuffer cams = new StringBuffer();
+        cams.append("<table class=\"table\">"
+                + "<thead><tr><th>Камера</th><th>Состояние</th><th>Температура камеры</th>"
+                + "<th>Файл данных</th><th>Время</th></tr></thead><tbody>");
+        if (state.length() == 0) {
+            String why = cycleMs > 0
+                    ? "Окно KH7700 на экране не найдено (ПО камеры не запущено?) — см. журнал"
+                    : "Данных ещё нет: цикл скриншотов KH7700 не выполнялся — см. журнал";
+            cams.append("<tr><td colspan=\"5\" class=\"empty\">" + WebServer.esc(why) + "</td></tr>");
+        } else {
+            boolean run = "ACTIVE".equals(state);
+            String badge = run
+                    ? "<span class=\"badge badge-ok\">Измерение (ACTIVE)</span>"
+                    : "<span class=\"badge badge-info\">Ожидание (PASSIVE)</span>";
+            String temp = javasync2.KH7700ShotSync.lastTempText();
+            String file = javasync2.KH7700ShotSync.lastDataFile();
+            cams.append("<tr><td class=\"nowrap\">Камера 1 (одна на установку)</td>")
+                    .append("<td>" + badge + "</td>")
+                    .append("<td class=\"nowrap\">" + WebServer.esc(temp.length() > 0 ? temp : "—") + "</td>")
+                    .append("<td class=\"nowrap\">" + WebServer.esc(file.length() > 0 ? file : "—") + "</td>")
+                    .append("<td class=\"nowrap\">" + WebServer.esc(javasync2.KH7700ShotSync.lastCycleTime()) + "</td></tr>");
+        }
+        cams.append("</tbody></table>");
+
+        // ---- последний скриншот ----
+        String shotHtml;
+        if (shot != null && shot.length > 0) {
+            shotHtml = "<a href=\"/kh7700/shot.png\" target=\"_blank\" title=\"Открыть в полном размере\">"
+                    + "<img src=\"/kh7700/shot.png\" alt=\"Скриншот KH7700\" class=\"shot-img\"></a>"
+                    + "<div class=\"muted\" style=\"margin-top:8px\">Снят: "
+                    + WebServer.esc(javasync2.KH7700ShotSync.lastCycleTime())
+                    + " · размер " + WebServer.fmtBytes(shot.length)
+                    + " · клик открывает полноразмерный PNG (аннотирован рамками статуса, "
+                    + "температуры камеры и файла данных)</div>";
+        } else {
+            shotHtml = "<div style=\"text-align:center;color:var(--muted);padding:24px 0\">"
+                    + "Скриншот ещё не снят — появится после первого цикла ScreenShotSync "
+                    + "(интервал — опция ScreenShotIntervalMin)</div>";
+        }
+
+        // ---- отправка на сервер ----
+        String infoRows = ""
+                + kv("Последний цикл анализа экрана", cycleMs > 0
+                        ? WebServer.fmtDateTime(cycleMs) : "—")
+                + kv("Отправка состояния на сервер",
+                        noteWithTime(javasync2.KH7700ShotSync.lastSendNote(),
+                                javasync2.KH7700ShotSync.lastStatusSentMs()))
+                + kv("Отправка скриншота на сервер",
+                        noteWithTime(javasync2.KH7700ShotSync.lastShotNote(),
+                                javasync2.KH7700ShotSync.lastShotSentMs()));
+
+        String body = ""
+                + "<div class=\"page-head\"><h1>Состояние установки KH7700</h1>"
+                + "<span class=\"muted\">данные клиента (последний цикл ScreenShotSync), обновление каждые 30 с</span></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Камера (распознавание экрана: ACTIVE/PASSIVE)</div>"
+                + cams.toString() + "</div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Отправка на сервер</div>"
+                + "<table class=\"kv\">" + infoRows + "</table></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Последний скриншот экрана установки</div>"
+                + shotHtml + "</div>";
+
+        String script = "<script>\n"
+                + "setTimeout(function(){window.location.reload(true);},30000);\n"
+                + "</script>";
+        return page("Состояние KH7700", "kh7700", username, body, script);
     }
 
     // ------------------------------------------------------------- /w2200

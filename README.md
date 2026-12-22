@@ -292,6 +292,8 @@ WebLocalPassword:admin      # его пароль (пустой ключ -> вс
 |----------|------------|
 | Вход | в заголовке и <title> — **серийный номер установки** («Установка № 76648» из `Serial#` в Sync.config) вместо названия программы |
 | Обзор | карточка **«Серийный номер установки»**, в верхней панели — «установка № …», карточки, состояние синхронизации и циклов, режим входа, ресурсы ПК и процесса, события |
+| W2200 | состояние камер W2200 из последнего цикла ScreenShotSync: таблица камер (Работаем/Стоим, Set/Actual, |Set-Actual|, тревога), отправка на сервер, последний аннотированный скриншот |
+| KH7700 | состояние камеры KH7700 (одна на установку): **Измерение (ACTIVE) / Ожидание (PASSIVE)**, температура камеры, файл данных, отправка на сервер, последний аннотированный скриншот |
 | Сервер | **режим выбора сервера** (авто/локальный/ручной, смена — админ), выбранный сервер, таблица серверов (пометки «тестовый», «выбран вручную», «используется»), лог подключения |
 | Файлы | все **настроенные** каталоги клиента (RunFileDirectory / SetupFileDirectory / ArchiveLocalDirectory / CalibratonDirectory / OptionsFileDirectory / OriginalFilesDirectory / MeasureFilesDirectory — вкладки только для существующих в настройках), фильтр, пагинация, **скачивание файлов** (кнопка ↓, белый список расширений) и **загрузка файла в SetupFileDirectory** (админ, multipart) |
 | Настройки | все опции: редактирование (админ) / просмотр (оператор), сохранение в MySQL, кнопка перезапуска синхронизации |
@@ -325,6 +327,58 @@ WebLocalPassword:admin      # его пароль (пустой ключ -> вс
   скриншота и не попадают ни в статус, ни в таблицу `w2200_status`
   на сервере.
 
+## Синхронизация скриншотов W2200 / KH7700
+
+Цикл `ScreenShotSync` включается опцией `ScreenShotSyncronization=1`,
+период — `ScreenShotIntervalMin` (мин, по умолчанию 5). Один цикл — один
+снимок экрана; тип установки определяется по окнам на экране:
+
+1. **W2200** — индикаторы STOP/START камер (как раньше): статус каждой
+   камеры, температуры Set/Actual, контроль выхода на температуру
+   (WARNING/ERROR), сообщение на экране -> письмо; статус и аннотированный
+   скриншот — на сервлет `UploadScreenShot`.
+2. **KH7700** (Kolinker KH7700 Automatic Crystal Temperature Tester) —
+   если окон W2200 не найдено. У установки KH7700 **ТОЛЬКО ОДНА камера**,
+   у результата нет списка камер — одно состояние:
+   - **ACTIVE («Измерение»)** — идёт измерение: в панели «Run status»
+     видна кнопка **Abort** с красным круглым диском (ядро 11..20 px,
+     почти квадратное, заполнение >= 60 % — отсеивает красный X кнопки
+     Close Results, полосу фона кнопки закрытия окна и красную строку
+     «Copyright Kolinker…»);
+   - **PASSIVE («Ожидание»)** — программа запущена, измерение не идёт:
+     заголовок окна начинается с **«KH7700»** («KH7700 -- Chamber 1» во
+     время измерения, «KH7700 Automatic Crystal Temperature Tester» в
+     ожидании) — слитный кластер «KH7700» (шрифт заголовков Windows,
+     38x9) ищется шаблонным OCR по всему экрану, кроме полосы панели
+     задач (свёрнутое окно «присутствием» не считается);
+   - в ACTIVE дополнительно распознаются поля панели «Run status»
+     (позиции относительно диска Abort, раскладка 96 dpi): **температура
+     камеры** («Chamber temperature», «-4.99 C») и **имя файла данных**
+     («Stored data file / File», «211226-q»); при другом масштабе/теме
+     значения могут не распознаться — статус ACTIVE/PASSIVE от них не
+     зависит.
+   - статус уходит на тот же сервлет `UploadScreenShot`: строка камеры
+     одна (`Camera=1`, `Status=RUN|STOP`, температура камеры — в
+     `Actual`/`ActualTemp`) плюс ключи KH7700: `Device=KH7700`,
+     `State=ACTIVE|PASSIVE`, `DataFile`; скриншот — файл вида
+     `KH7700_<Serial>_ГГГГММДД_ЧЧММСС.png` (`Device=KH7700`). Со стороны
+     сервера ключ `Device` позволяет различить установки W2200 и KH7700
+     (таблица состояния на сервере при необходимости дорабатывается
+     отдельно — клиент шлёт совместимый с W2200 формат).
+   - web-клиент: страница **KH7700** (состояние, температура, файл
+     данных, отправка на сервер, последний скриншот `/kh7700/shot.png`),
+     пункт меню и карточка «Камера KH7700» на «Обзоре».
+   - самопроверка на реальных скриншотах станции:
+     `java -cp build/classes javasync2.KH7700OcrSelfTest` (файлы
+     `test/data/KH7700_ACTIVE.png` / `KH7700_PASSIVE.png`; ожидания —
+     ACTIVE: температура -4.99, файл «211226-q»; PASSIVE: окно найдено,
+     Abort нет).
+
+Ограничения распознавания KH7700: раскладка окна фиксированная (96 dpi),
+заголовок — тёмный текст на светлой подсветке (Windows 7 Aero/Basic), окно
+не должно быть свёрнуто; при несоответствии состояние упрощается до
+«окна не найдены», данные установки при этом не искажаются.
+
 Вход: через сервер приложений (таблица «пользователи», роль «Администратор»
 или право `JavaSync_Web`) либо локальный `WebLocalLogin/WebLocalPassword`
 (admin/admin) и `operator/operator`, HttpOnly-cookie 12 ч. JSON API:
@@ -351,9 +405,14 @@ web /settings/save (POST opt_<Parametr>=<Value>)
 `src/web/`: `WebServer`, `WebRoutes`, `WebHandlers` (HTML), `WebAuth`
 (авторизация через сервер приложений + локальные пользователи), `WebSessions`,
 `WebStatus`, `CSS` (темы light/dark), `WebMonitor` (ресурсы), `WebSettings`
-(опции + серверы), `WebSmokeTest`, `WebAuthTest`, `WebDevMain`.
+(опции + серверы), `WebFileTransfer` (скачивание/загрузка файлов),
+`WebSmokeTest`, `WebAuthTest`, `WebDevMain`.
 `src/javasync2/SyncController` — управление циклами синхронизации
 (start/stop/restart), используется из `JavaSync2.main()` и web.
+`src/javasync2/W2200ScreenAnalyzer` и `src/javasync2/ScreenShotSync` —
+распознавание камер W2200 и цикл скриншотов; `src/javasync2/KH7700ScreenAnalyzer`
+и `src/javasync2/KH7700ShotSync` — состояние камеры KH7700 (ACTIVE/PASSIVE,
+одна камера на установку) и её отправка на сервер.
 
 Интеграция: `JavaSync2.main()` пишет лог подключения (SERVER-события),
 заполняет STATUS, запускает циклы через `SyncController` и стартует
@@ -408,12 +467,20 @@ Serial# и остальные настройки попадают в прогр�
 ```bash
 javac -source 8 -target 8 -encoding UTF-8 -cp "lib/*" -d build/classes \
     src/javasync2/*.java src/web/*.java
-java -cp "build/classes:lib/*" web.WebSmokeTest
-java -cp "build/classes:lib/*" web.WebAuthTest
-# ServerSelectTest пишет RegSettings.json / ServerSettings.json / RegPaths.info
-# в текущий каталог — запускайте его из отдельного пустого каталога:
+# WebSmokeTest/WebAuthTest запускайте из каталога БЕЗ RegSettings.json
+# (в корне репозитория он есть: локальные опции перебьют опции теста):
 mkdir -p build/testwork && cd build/testwork
+java -cp ../../build/classes:../../lib/* web.WebSmokeTest
+java -cp ../../build/classes:../../lib/* web.WebAuthTest
+# ServerSelectTest пишет RegSettings.json / ServerSettings.json / RegPaths.info
+# в текущий каталог — отдельный пустой каталог:
+mkdir -p ../testwork2 && cd ../testwork2
 java -cp ../../build/classes:../../lib/* web.ServerSelectTest
+cd ../..
+# Самопроверка OCR KH7700 на приложенных скриншотах станции
+# (test/data/KH7700_ACTIVE.png, KH7700_PASSIVE.png): ACTIVE — температура
+# -4.99, файл данных «211226-q»; PASSIVE — окно найдено, кнопки Abort нет
+java -cp build/classes javasync2.KH7700OcrSelfTest
 ```
 
 Smoke-тест (вход, страницы, права), юнит-тест `WebAuthTest` (нормализация

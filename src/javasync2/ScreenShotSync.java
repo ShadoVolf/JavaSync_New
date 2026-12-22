@@ -8,17 +8,25 @@ import java.util.List;
 import java.util.Timer;
 
 /**
- * Периодический цикл снятия и анализа скриншотов установки W2200.
+ * Периодический цикл снятия и анализа скриншотов установки: W2200 или
+ * KH7700 (у установки один тип камеры).
  *
  * Каждые ScreenShotIntervalMin минут (опция программы):
- *   1. Снимается полный экран (java.awt.Robot).
- *   2. W2200ScreenAnalyzer находит окна камер (индикаторы STOP/START),
+ *   1. Снимается полный экран (java.awt.Robot) — ОДИН снимок на цикл.
+ *   2. W2200ScreenAnalyzer находит окна камер W2200 (индикаторы STOP/START),
  *      распознаёт статус (Работаем/Стоим) и температуры Set/Actual.
+ *      Если окон W2200 нет — тот же снимок проверяется на окно KH7700
+ *      (Kolinker, кристалл-тестер; у установки ТОЛЬКО ОДНА камера):
+ *      KH7700ScreenAnalyzer определяет состояние ACTIVE (идёт измерение —
+ *      красный диск кнопки Abort) / PASSIVE (ожидание — заголовок
+ *      «KH7700…» без Abort) и распознаёт температуру камеры и файл
+ *      данных; отправку ведёт KH7700ShotSync (те же сервлеты и формат
+ *      статуса, ключ Device=KH7700).
  *   3. Скриншот аннотируется (рамки + подписи статуса и температур).
  *   4. Состояние камер и скриншот отправляются на сервер (сервлет
  *      UploadScreenShot): сервер показывает их в модуле состояния
  *      установки и её дашборде.
- *   5. Контроль выхода на температуру (только для работающих камер):
+ *   5. Контроль выхода на температуру (только для работающих камер W2200):
  *      если |Set - Actual| > dt (опция) дольше deltaTime (опция, мин) —
  *      WARNING «Проблема с установкой температуры в камере»; если
  *      дольше ErrorTime (опция, мин) — ERROR «Камера не выходит на
@@ -135,15 +143,16 @@ public class ScreenShotSync extends Sync {
         int errMin = optInt(options, "W2200ErrorTimeMin", 30);   // ErrorTime, мин
         double dt = dtTenth / 10.0;
 
-        // 1) анализ экрана
-        W2200ScreenAnalyzer.ScreenResult res = W2200ScreenAnalyzer.analyze();
-        if (res.width == 0) {
+        // 1) снимок экрана — один на цикл, общий для W2200 и KH7700
+        java.awt.image.BufferedImage screen = W2200ScreenAnalyzer.captureScreen();
+        if (screen == null) {
             // сам снимок не удался (AWTError и т.п.): расшифровка — в
             // W2200ScreenAnalyzer.awtSelfTestReport(). Сообщаем на сервер
             // не чаще раза в час, чтобы не заспамить ErrorLog
             reportCaptureProblemThrottled();
             return;
         }
+        W2200ScreenAnalyzer.ScreenResult res = W2200ScreenAnalyzer.analyze(screen);
         if (res.chambers.size() > W2200ScreenAnalyzer.MAX_CHAMBERS) {
             // анализатор ограничил список камер (физически их не больше 2);
             // в chambers уже только первые MAX_CHAMBERS, но размер оригинального
@@ -153,10 +162,20 @@ public class ScreenShotSync extends Sync {
                     + " «камер» — лишние отброшены (ошибка определения, в w2200_status не пишутся)");
         }
         if (res.chambers.isEmpty()) {
-            // окон W2200 на экране нет (ПО камеры не запущено) — это тоже
-            // полезное состояние, отправляем «нет данных»
+            // окон W2200 на экране нет. У установки может быть и KH7700
+            // (Kolinker, у неё ТОЛЬКО ОДНА камера): проверяем тот же снимок
+            KH7700ScreenAnalyzer.ScreenResult kh = KH7700ScreenAnalyzer.analyze(screen);
+            if (kh.present) {
+                // KH7700-цикл отправляет свой статус и скриншот; W2200-статус
+                // с пустым списком камер не отправляем, чтобы не смешивать
+                // данные двух разных установок
+                KH7700ShotSync.process(kh, ID, server, port, serialNo());
+                return;
+            }
+            // окон нет ни у W2200, ни у KH7700 (ПО камеры не запущено) — это
+            // тоже полезное состояние, отправляем «нет данных» (как раньше)
             web.WebServer.STATUS.logThrottled("shot-nowindows", "INFO",
-                    "Окна W2200 на экране не найдены (ПО камеры не запущено?)");
+                    "Окна W2200/KH7700 на экране не найдены (ПО камеры не запущено?)");
         }
         long now = System.currentTimeMillis();
         SimpleDateFormat fmt = new SimpleDateFormat("dd.MM.yy HH:mm:ss");
@@ -377,7 +396,7 @@ public class ScreenShotSync extends Sync {
      * Серийный номер установки: Sync.config «Serial#» (OptionsSync),
      * запасной источник — RegSettings.json (LocalRegSettings, ключ Serial).
      */
-    private String serialNo() {
+    static String serialNo() {
         try {
             Object s = OptionsSync.getConfig().get("Serial#");
             if (s != null && s.toString().trim().length() > 0) {
