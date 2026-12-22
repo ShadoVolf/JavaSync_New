@@ -19,9 +19,13 @@ import java.util.Timer;
  *      (Kolinker, кристалл-тестер; у установки ТОЛЬКО ОДНА камера):
  *      KH7700ScreenAnalyzer определяет состояние ACTIVE (идёт измерение —
  *      красный диск кнопки Abort) / PASSIVE (ожидание — заголовок
- *      «KH7700…» без Abort) и распознаёт температуру камеры и файл
- *      данных; отправку ведёт KH7700ShotSync (те же сервлеты и формат
- *      статуса, ключ Device=KH7700).
+ *      «KH7700…») и распознаёт температуру камеры и файл данных; отправку
+ *      ведёт KH7700ShotSync. Если и KH7700 нет — окно TTS-100 («Temperature
+ *      Test», ДВЕ камеры: первая панель сверху, вторая снизу):
+ *      TTSScreenAnalyzer распознаёт СТРОКУ СООБЩЕНИЯ каждой камеры
+ *      (Soaking/Measure/Position = работа, Test complete/Idle = тест
+ *      завершён/простой, Error = ошибка -> чат и лог) и текущую
+ *      температуру; отправку ведёт TTSShotSync (Device=TTS100).
  *   3. Скриншот аннотируется (рамки + подписи статуса и температур).
  *   4. Состояние камер и скриншот отправляются на сервер (сервлет
  *      UploadScreenShot): сервер показывает их в модуле состояния
@@ -172,10 +176,19 @@ public class ScreenShotSync extends Sync {
                 KH7700ShotSync.process(kh, ID, server, port, serialNo());
                 return;
             }
-            // окон нет ни у W2200, ни у KH7700 (ПО камеры не запущено) — это
-            // тоже полезное состояние, отправляем «нет данных» (как раньше)
+            // …или TTS-100 («Temperature Test», ДВЕ камеры: панель первой
+            // сверху, второй снизу; состояние — по строке сообщения каждой
+            // панели: Soaking/Measure/Position = работа, Test complete/Idle =
+            // тест завершён/простой, Error = ошибка -> чат и лог)
+            TTSScreenAnalyzer.ScreenResult tts = TTSScreenAnalyzer.analyze(screen);
+            if (tts.present) {
+                TTSShotSync.process(tts, ID, server, port, serialNo());
+                return;
+            }
+            // окон нет ни у W2200, ни у KH7700, ни у TTS-100 (ПО камеры не
+            // запущено) — это тоже полезное состояние, отправляем «нет данных»
             web.WebServer.STATUS.logThrottled("shot-nowindows", "INFO",
-                    "Окна W2200/KH7700 на экране не найдены (ПО камеры не запущено?)");
+                    "Окна W2200/KH7700/TTS-100 на экране не найдены (ПО камеры не запущено?)");
         }
         long now = System.currentTimeMillis();
         SimpleDateFormat fmt = new SimpleDateFormat("dd.MM.yy HH:mm:ss");

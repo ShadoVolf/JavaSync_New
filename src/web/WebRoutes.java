@@ -261,6 +261,22 @@ public class WebRoutes {
                 }
                 t.getResponseHeaders().set("Cache-Control", "no-store");
                 out(t, 200, "image/png", shot);
+            } else if (path.equals("/tts100")) {
+                //Страница «Состояние TTS-100» (локальные данные последнего
+                //цикла TTSShotSync — ДВЕ камеры: первая сверху, вторая снизу,
+                //статус по сообщению панели); сессия уже проверена выше
+                html(t, WebHandlers.tts100Page(user));
+            } else if (path.equals("/tts100/shot.png")) {
+                //Последний аннотированный скриншот TTS-100 (PNG из данных
+                //последнего цикла TTSShotSync); сессия уже проверена выше
+                byte[] shot = javasync2.TTSShotSync.lastShot();
+                if (shot == null || shot.length == 0) {
+                    out(t, 404, "text/plain; charset=utf-8",
+                            "Скриншот ещё не снят: цикл ScreenShotSync не выполнялся".getBytes("UTF-8"));
+                    return;
+                }
+                t.getResponseHeaders().set("Cache-Control", "no-store");
+                out(t, 200, "image/png", shot);
             } else if (path.equals("/static/style.css")) {
                 css(t, CSS.STYLE);
             } else {

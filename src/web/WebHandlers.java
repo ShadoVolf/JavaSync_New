@@ -36,6 +36,7 @@ public class WebHandlers {
                 + "<a href=\"/\"" + ("dashboard".equals(page) ? " class=\"active\"" : "") + ">Обзор</a>"
                 + "<a href=\"/w2200\"" + ("w2200".equals(page) ? " class=\"active\"" : "") + ">W2200</a>"
                 + "<a href=\"/kh7700\"" + ("kh7700".equals(page) ? " class=\"active\"" : "") + ">KH7700</a>"
+                + "<a href=\"/tts100\"" + ("tts100".equals(page) ? " class=\"active\"" : "") + ">TTS-100</a>"
                 + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
                 + "<a href=\"/files\"" + ("files".equals(page) ? " class=\"active\"" : "") + ">Файлы</a>"
                 + "<a href=\"/settings\"" + ("settings".equals(page) ? " class=\"active\"" : "") + ">Настройки</a>"
@@ -98,6 +99,7 @@ public class WebHandlers {
                         ? card("№ " + WebServer.serialNumber(), "Серийный номер установки") : "")
                 + w2200Card()
                 + kh7700Card()
+                + tts100Card()
                 + card(dirs.get("queue") == null ? "—" : String.valueOf(dirs.get("queue")), "Файлов в очереди")
                 + card(String.valueOf(m.get("total_sent")), "Отправлено всего")
                 + card(String.valueOf(m.get("total_errors")), "Ошибок всего")
@@ -201,6 +203,26 @@ public class WebHandlers {
         return card(run ? "Измерение" : "Ожидание", "Камера KH7700" + extra);
     }
 
+    /** Карточка «Камеры TTS-100» для страницы «Обзор» (пустая, если данных нет). */
+    static String tts100Card() {
+        List cams = javasync2.TTSShotSync.lastCameras();
+        if (cams == null || cams.isEmpty()) {
+            return "";
+        }
+        int run = 0, err = 0;
+        for (int i = 0; i < cams.size(); i++) {
+            HashMap r = (HashMap) cams.get(i);
+            if ("RUN".equals(r.get("State"))) {
+                run++;
+            }
+            if ("ERROR".equals(r.get("State"))) {
+                err++;
+            }
+        }
+        String label = err > 0 ? "Камеры TTS-100, ошибок: " + err : "Камеры TTS-100 работают";
+        return card(run + " из " + cams.size(), label);
+    }
+
     // ------------------------------------------------------------- /kh7700
 
     /**
@@ -282,6 +304,110 @@ public class WebHandlers {
                 + "setTimeout(function(){window.location.reload(true);},30000);\n"
                 + "</script>";
         return page("Состояние KH7700", "kh7700", username, body, script);
+    }
+
+    // ------------------------------------------------------------ /tts100
+
+    /**
+     * Страница «Состояние TTS-100»: локальные данные последнего цикла
+     * TTSShotSync — ДВЕ камеры установки (первая сверху, вторая снизу),
+     * состояние каждой определяется по строке сообщения панели
+     * (Soaking/Measure/Position = работа, Test complete/Idle = тест
+     * завершён/простой, Error = ошибка -> чат и лог), плюс температура
+     * камеры и последний аннотированный скриншот экрана. Источник —
+     * static-поля javasync2.TTSShotSync.
+     */
+    static String tts100Page(String username) {
+        List cams = javasync2.TTSShotSync.lastCameras();
+        byte[] shot = javasync2.TTSShotSync.lastShot();
+        long cycleMs = javasync2.TTSShotSync.lastCycleMs();
+
+        // ---- таблица состояния камер ----
+        StringBuffer camsHtml = new StringBuffer();
+        camsHtml.append("<table class=\"table\">"
+                + "<thead><tr><th>Камера</th><th>Состояние</th><th>Сообщение статуса</th>"
+                + "<th>Температура</th><th>Тревога</th><th>Время</th></tr></thead><tbody>");
+        if (cams == null || cams.isEmpty()) {
+            String why = cycleMs > 0
+                    ? "Окно TTS-100 на экране не найдено (ПО камеры не запущено?) — см. журнал"
+                    : "Данных ещё нет: цикл скриншотов TTS-100 не выполнялся — см. журнал";
+            camsHtml.append("<tr><td colspan=\"6\" class=\"empty\">"
+                    + WebServer.esc(why) + "</td></tr>");
+        } else {
+            for (int i = 0; i < cams.size(); i++) {
+                HashMap r = (HashMap) cams.get(i);
+                String state = String.valueOf(r.get("State"));
+                String badge;
+                if ("ERROR".equals(state)) {
+                    badge = "<span class=\"badge badge-error\">ОШИБКА</span>";
+                } else if ("RUN".equals(state)) {
+                    badge = "<span class=\"badge badge-ok\">Работаем (RUN)</span>";
+                } else if ("IDLE".equals(state)) {
+                    badge = "<span class=\"badge badge-info\">Тест завершён (Idle)</span>";
+                } else {
+                    badge = "<span class=\"badge\">нет данных</span>";
+                }
+                String msg = String.valueOf(r.get("Message"));
+                String temp = String.valueOf(r.get("TempText"));
+                String alarm = String.valueOf(r.get("Alarm"));
+                camsHtml.append("<tr><td class=\"nowrap\">Камера ")
+                        .append(WebServer.esc(String.valueOf(r.get("Camera"))))
+                        .append(" (")
+                        .append(i == 0 ? "верхняя" : "нижняя")
+                        .append(")</td>")
+                        .append("<td>" + badge + "</td>")
+                        .append("<td>" + WebServer.esc(msg.length() > 0 ? msg : "—") + "</td>")
+                        .append("<td class=\"nowrap\">" + WebServer.esc(temp.length() > 0 ? temp : "—") + "</td>")
+                        .append("<td>" + WebServer.esc(alarm) + "</td>")
+                        .append("<td class=\"nowrap\">" + WebServer.esc(String.valueOf(r.get("DateTime")))
+                                + "</td></tr>");
+            }
+        }
+        camsHtml.append("</tbody></table>");
+
+        // ---- последний скриншот ----
+        String shotHtml;
+        if (shot != null && shot.length > 0) {
+            shotHtml = "<a href=\"/tts100/shot.png\" target=\"_blank\" title=\"Открыть в полном размере\">"
+                    + "<img src=\"/tts100/shot.png\" alt=\"Скриншот TTS-100\" class=\"shot-img\"></a>"
+                    + "<div class=\"muted\" style=\"margin-top:8px\">Снят: "
+                    + WebServer.esc(javasync2.TTSShotSync.lastCycleTime())
+                    + " · размер " + WebServer.fmtBytes(shot.length)
+                    + " · клик открывает полноразмерный PNG (аннотирован рамками состояний "
+                    + "камер и температур)</div>";
+        } else {
+            shotHtml = "<div style=\"text-align:center;color:var(--muted);padding:24px 0\">"
+                    + "Скриншот ещё не снят — появится после первого цикла ScreenShotSync "
+                    + "(интервал — опция ScreenShotIntervalMin)</div>";
+        }
+
+        // ---- отправка на сервер ----
+        String infoRows = ""
+                + kv("Последний цикл анализа экрана", cycleMs > 0
+                        ? WebServer.fmtDateTime(cycleMs) : "—")
+                + kv("Отправка состояния на сервер",
+                        noteWithTime(javasync2.TTSShotSync.lastSendNote(),
+                                javasync2.TTSShotSync.lastStatusSentMs()))
+                + kv("Отправка скриншота на сервер",
+                        noteWithTime(javasync2.TTSShotSync.lastShotNote(),
+                                javasync2.TTSShotSync.lastShotSentMs()));
+
+        String body = ""
+                + "<div class=\"page-head\"><h1>Состояние установки TTS-100</h1>"
+                + "<span class=\"muted\">данные клиента (последний цикл ScreenShotSync), обновление каждые 30 с</span></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Камеры (распознавание экрана: "
+                + "статус по сообщению панели — Soaking/Measure/Position = работа, "
+                + "Test complete/Idle = завершено, Error = ошибка)</div>"
+                + camsHtml.toString() + "</div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Отправка на сервер</div>"
+                + "<table class=\"kv\">" + infoRows + "</table></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Последний скриншот экрана установки</div>"
+                + shotHtml + "</div>";
+
+        String script = "<script>\n"
+                + "setTimeout(function(){window.location.reload(true);},30000);\n"
+                + "</script>";
+        return page("Состояние TTS-100", "tts100", username, body, script);
     }
 
     // ------------------------------------------------------------- /w2200

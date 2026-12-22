@@ -425,6 +425,92 @@ public class WebSmokeTest {
             check(false, "kh7700 passive reflection test: " + t);
         }
 
+        // 33b. Страница «Состояние TTS-100» (локальные данные цикла
+        // TTSShotSync — ДВЕ камеры: первая сверху, вторая снизу, статус по
+        // сообщению панели)
+        String tts100 = get(base + "/tts100", cookie);
+        check(tts100.contains("Состояние установки TTS-100"), "tts100 page title");
+        check(tts100.contains("Сообщение статуса"), "tts100 message column");
+        check(tts100.contains("Данных ещё нет"), "tts100 empty state before first cycle");
+        check(tts100.contains("Скриншот ещё не снят"), "tts100 shot placeholder before first cycle");
+        check(tts100.contains(">TTS-100</a>"), "nav has tts100 link");
+        check(dash.contains("href=\"/tts100\""), "dashboard nav has tts100 link");
+        int ttsShotCode = getCode(base + "/tts100/shot.png", cookie);
+        check(ttsShotCode == 404, "tts100 shot 404 before first cycle");
+        int ttsAnon = getCode(base + "/tts100", null);
+        check(ttsAnon == 302, "tts100 requires session");
+        // с данными последнего цикла (поля приватные, заполняются только
+        // реальным циклом — подставляем через reflection)
+        try {
+            Class<?> cls = Class.forName("javasync2.TTSShotSync");
+            java.util.List cams = new java.util.ArrayList();
+            HashMap cam1 = new HashMap();
+            cam1.put("Camera", "1");
+            cam1.put("State", "RUN");
+            cam1.put("StateRu", "Работаем");
+            cam1.put("Message", "Soaking.... Soak time left: 214");
+            cam1.put("TempText", "79.98");
+            cam1.put("TempValue", "79.98");
+            cam1.put("Alarm", "OK");
+            cam1.put("DateTime", "22.12.26 12:41:00");
+            HashMap cam2 = new HashMap();
+            cam2.put("Camera", "2");
+            cam2.put("State", "IDLE");
+            cam2.put("StateRu", "Тест завершён (ожидание)");
+            cam2.put("Message", "Idle");
+            cam2.put("TempText", "24.58");
+            cam2.put("TempValue", "24.58");
+            cam2.put("Alarm", "OK");
+            cam2.put("DateTime", "22.12.26 12:41:00");
+            cams.add(cam1);
+            cams.add(cam2);
+            setStaticField(cls, "lastCameras", cams);
+            setStaticField(cls, "lastHasError", Boolean.FALSE);
+            setStaticField(cls, "lastCycleMs", Long.valueOf(System.currentTimeMillis()));
+            setStaticField(cls, "lastCycleTime", "22.12.26 12:41:00");
+            setStaticField(cls, "lastShot", new byte[]{(byte) 0x89, 'P', 'N', 'G', 1, 2, 3, 4});
+            String ttsb = get(base + "/tts100", cookie);
+            check(ttsb.contains("Работаем (RUN)"), "tts100 run badge");
+            check(ttsb.contains("Тест завершён (Idle)"), "tts100 idle badge");
+            check(ttsb.contains("Soaking.... Soak time left: 214"), "tts100 cam1 message");
+            check(ttsb.contains(">Idle<"), "tts100 cam2 message");
+            check(ttsb.contains("79.98"), "tts100 cam1 temp");
+            check(ttsb.contains("24.58"), "tts100 cam2 temp");
+            check(ttsb.contains("(верхняя)"), "tts100 cam1 position");
+            check(ttsb.contains("(нижняя)"), "tts100 cam2 position");
+            check(ttsb.contains("/tts100/shot.png"), "tts100 shot link with data");
+            String[] ttsShotResp = getWithContentType(base + "/tts100/shot.png", cookie);
+            check(ttsShotResp[1].startsWith("image/png"), "tts100 shot served as image/png");
+            String dash6 = get(base + "/", cookie);
+            check(dash6.contains("Камеры TTS-100"), "dashboard tts100 card rendered");
+            check(dash6.contains("1 из 2"), "dashboard tts100 card counters");
+        } catch (Throwable t) {
+            check(false, "tts100 reflection data test: " + t);
+        }
+        // ERROR: карточка и страница показывают ошибку
+        try {
+            Class<?> cls = Class.forName("javasync2.TTSShotSync");
+            java.util.List camsErr = new java.util.ArrayList();
+            HashMap cam1e = new HashMap();
+            cam1e.put("Camera", "1");
+            cam1e.put("State", "ERROR");
+            cam1e.put("StateRu", "ОШИБКА");
+            cam1e.put("Message", "Error: communication timeout");
+            cam1e.put("TempText", "");
+            cam1e.put("Alarm", "ERROR: Error: communication timeout");
+            cam1e.put("DateTime", "22.12.26 12:45:00");
+            camsErr.add(cam1e);
+            setStaticField(cls, "lastCameras", camsErr);
+            setStaticField(cls, "lastHasError", Boolean.TRUE);
+            String ttsc = get(base + "/tts100", cookie);
+            check(ttsc.contains("ОШИБКА"), "tts100 error badge");
+            check(ttsc.contains("communication timeout"), "tts100 error message shown");
+            String dash7 = get(base + "/", cookie);
+            check(dash7.contains("Камеры TTS-100, ошибок: 1"), "dashboard tts100 error card");
+        } catch (Throwable t) {
+            check(false, "tts100 error reflection test: " + t);
+        }
+
         // 34. Файлы: скачивание из настроенных каталогов и загрузка в
         // SetupFileDirectory (белый список расширений, только админ)
         try {
