@@ -96,6 +96,25 @@ public class WebSessions {
         return false;
     }
 
+    /**
+     * Администратор ли пользователь по ИМЕНИ (для страниц, у которых на
+     * руках только username). Смотрим активную сессию этого пользователя
+     * (у неё точный флаг входа); сессии нет — локальный логин admin.
+     */
+    public static synchronized boolean isAdminByUser(String username) {
+        if (username == null || username.length() == 0) {
+            return false;
+        }
+        for (Iterator<Object[]> it = SESSIONS.iterator(); it.hasNext();) {
+            Object[] s = it.next();
+            if (username.equals(s[1])) {
+                Object adm = s[2];
+                return adm instanceof Boolean ? ((Boolean) adm).booleanValue() : "1".equals(adm);
+            }
+        }
+        return "admin".equalsIgnoreCase(username.trim());
+    }
+
     /** Режим авторизации сессии ("db"/"local") либо "". */
     public static synchronized String mode(String token) {
         Object[] s = session(token);

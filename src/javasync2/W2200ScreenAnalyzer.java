@@ -222,6 +222,8 @@ public class W2200ScreenAnalyzer {
     private static final int GREEN_G_MIN = 110, GREEN_OTHER_MAX = 115;
     /** Минимальный/максимальный размер индикатора (пиксели). */
     private static final int IND_MIN = 35, IND_MAX = 120;
+    /** Максимум камер у одной установки W2200: всё сверх — ошибка определения. */
+    public static final int MAX_CHAMBERS = 2;
 
     // Диапазоны (в пикселях от левого края индикатора)
     /** Полоса поиска текста: dx. */
@@ -508,6 +510,13 @@ public class W2200ScreenAnalyzer {
         res.height = img.getHeight();
         buildMasks(img);
         List inds = dedupIndicators(findIndicators(img));
+        // У любой установки W2200 максимум 2 камеры. Индикаторы сверх двух
+        // (камеры 3-6 и т.д.) — ошибка определения (ложный блоб: рамка,
+        // другой красный/зелёный элемент экрана), они отбрасываются и
+        // ни в статус, ни в таблицу w2200_status на сервере не попадают.
+        if (inds.size() > MAX_CHAMBERS) {
+            inds = inds.subList(0, MAX_CHAMBERS);
+        }
         int chamberNo = 0;
         for (int i = 0; i < inds.size(); i++) {
             int[] r = (int[]) inds.get(i);

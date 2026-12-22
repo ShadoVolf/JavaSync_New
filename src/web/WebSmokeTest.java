@@ -1,6 +1,8 @@
 package web;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -368,9 +370,227 @@ public class WebSmokeTest {
             check(false, "reflection data test: " + t);
         }
 
+        // 34. Файлы: скачивание из настроенных каталогов и загрузка в
+        // SetupFileDirectory (белый список расширений, только админ)
+        try {
+            // временные каталоги подменяем через ClassConstants.set_Options
+            File tmpRoot = new File(System.getProperty("java.io.tmpdir"),
+                    "js_smoke_files_" + System.currentTimeMillis());
+            File setupDir = new File(tmpRoot, "setup");
+            File runDir = new File(tmpRoot, "run");
+            File archDir = new File(tmpRoot, "archive");
+            setupDir.mkdirs();
+            runDir.mkdirs();
+            archDir.mkdirs();
+            // файл в RunFileDirectory (разрешённое расширение) и в архиве (zip)
+            byte[] sample = new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+            FileOutputStream wr = new FileOutputStream(new File(runDir, "measure.mdb"));
+            wr.write(sample);
+            wr.close();
+            FileOutputStream wr2 = new FileOutputStream(new File(archDir, "2026-12-22.zip"));
+            wr2.write(sample);
+            wr2.close();
+            // запрещённое расширение
+            FileOutputStream wr3 = new FileOutputStream(new File(runDir, "virus.exe"));
+            wr3.write(sample);
+            wr3.close();
+            HashMap opts = new HashMap();
+            opts.put("RunFileDirectory", runDir.getPath());
+            opts.put("SetupFileDirectory", setupDir.getPath());
+            opts.put("ArchiveLocalDirectory", archDir.getPath());
+            javasync2.ClassConstants.set_Options(opts);
+
+            // страница: все настроенные каталоги в переключателях
+            String files2 = get(base + "/files", cookie);
+            check(files2.contains("Очередь измерений"), "files page run dir tab");
+            check(files2.contains("Настройки/профили"), "files page setup dir tab");
+            check(files2.contains("Локальный архив"), "files page archive dir tab");
+            check(files2.contains("Калибровки") == false, "files page hides unconfigured dirs");
+            // кнопка скачивания у разрешённого файла
+            check(files2.contains("/files/download?dir=RunFileDirectory&amp;name=measure.mdb"),
+                    "files page download link for .mdb");
+
+            // скачивание: содержимое и заголовки
+            String[] dl = getWithHeaders(base + "/files/download?dir=RunFileDirectory&name=measure.mdb", cookie);
+            check("200".equals(dl[0]), "download allowed ext returns 200");
+            check(dl[3] != null && dl[3].startsWith("attachment;"), "download has Content-Disposition");
+            check("application/octet-stream".equals(dl[2]), "download octet-stream for mdb");
+            // скачивание запрещённого расширения
+            int exeCode = getCode(base + "/files/download?dir=RunFileDirectory&name=virus.exe", cookie);
+            check(exeCode == 400, "download forbidden ext rejected");
+            // путь-обход
+            int hackCode = getCode(base + "/files/download?dir=RunFileDirectory&name=../run/measure.mdb", cookie);
+            check(hackCode == 400, "download path traversal rejected");
+            // несуществующий файл
+            int nfCode = getCode(base + "/files/download?dir=RunFileDirectory&name=nope.mdb", cookie);
+            check(nfCode == 404, "download missing file 404");
+            // без сессии
+            int anonCode = getCode(base + "/files/download?dir=RunFileDirectory&name=measure.mdb", null);
+            check(anonCode == 302, "download requires session");
+            // zip из архива
+            String[] zip = getWithHeaders(base + "/files/download?dir=ArchiveLocalDirectory&name=2026-12-22.zip", cookie);
+            check("200".equals(zip[0]) && "application/zip".equals(zip[2]), "download zip from archive");
+
+            // загрузка в SetupFileDirectory (multipart как браузер)
+            String boundary = "----smoke" + System.currentTimeMillis();
+            java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+            body.write(("--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"file\"; filename=\"new-setup.qcc\"\r\n"
+                    + "Content-Type: application/octet-stream\r\n\r\n").getBytes("UTF-8"));
+            body.write(sample);
+            body.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+            String[] upResp = postMultipartLocation(base + "/files/upload?dir=SetupFileDirectory",
+                    body.toByteArray(), boundary, cookie);
+            check("302".equals(upResp[0]) && upResp[1].contains("/files?dir=SetupFileDirectory&upmsg="),
+                    "upload redirects to files page with message");
+            File saved = new File(setupDir, "new-setup.qcc");
+            check(saved.isFile(), "uploaded file written to SetupFileDirectory");
+            check(bytesEq(sample, saved), "uploaded file content matches");
+            // повторная загрузка того же имени — перезапись
+            body.reset();
+            body.write(("--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"file\"; filename=\"new-setup.qcc\"\r\n"
+                    + "Content-Type: application/octet-stream\r\n\r\n").getBytes("UTF-8"));
+            body.write(new byte[]{9, 9, 9});
+            body.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+            postMultipartLocation(base + "/files/upload?dir=SetupFileDirectory",
+                    body.toByteArray(), boundary, cookie);
+            check(bytesEq(new byte[]{9, 9, 9}, saved), "upload overwrites existing file");
+            // загрузка запрещённого расширения — отклоняется
+            body.reset();
+            body.write(("--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"file\"; filename=\"bad.exe\"\r\n"
+                    + "Content-Type: application/octet-stream\r\n\r\n").getBytes("UTF-8"));
+            body.write(sample);
+            body.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+            String[] badUp = postMultipartLocation(base + "/files/upload?dir=SetupFileDirectory",
+                    body.toByteArray(), boundary, cookie);
+            String upMsg = java.net.URLDecoder.decode(
+                    badUp[1].substring(badUp[1].indexOf("upmsg=") + 6), "UTF-8");
+            check(upMsg.contains("не входит в список разрешённых"),
+                    "upload forbidden ext rejected with message");
+            check(!new File(setupDir, "bad.exe").isFile(), "forbidden ext not written");
+            // оператору загрузка запрещена
+            int opUp = postMultipartCode(base + "/files/upload?dir=SetupFileDirectory",
+                    body.toByteArray(), boundary, opCookie);
+            check(opUp == 403, "upload forbidden for operator");
+            // скачивание загруженного профиля
+            String[] dl2 = getWithHeaders(base + "/files/download?dir=SetupFileDirectory&name=new-setup.qcc", cookie);
+            check("200".equals(dl2[0]), "uploaded setup file downloadable");
+
+            // чистим временные каталоги и возвращаем опции
+            deleteRec(runDir);
+            deleteRec(setupDir);
+            deleteRec(archDir);
+            deleteRec(tmpRoot);
+            javasync2.ClassConstants.set_Options(null);
+        } catch (Throwable t) {
+            check(false, "file transfer tests: " + t);
+        }
+
         System.out.println("ALL CHECKS DONE");
         WebServer.stop();
         System.exit(0);
+    }
+
+    static boolean bytesEq(byte[] a, File f) throws Exception {
+        if (!f.isFile() || f.length() != a.length) {
+            return false;
+        }
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        try {
+            byte[] b = new byte[a.length];
+            int off = 0;
+            while (off < b.length) {
+                int n = in.read(b, off, b.length - off);
+                if (n < 0) {
+                    break;
+                }
+                off += n;
+            }
+            for (int i = 0; i < a.length; i++) {
+                if (a[i] != b[i]) {
+                    return false;
+                }
+            }
+            return off == a.length;
+        } finally {
+            in.close();
+        }
+    }
+
+    static void deleteRec(File f) {
+        if (f == null || !f.exists()) {
+            return;
+        }
+        if (f.isDirectory()) {
+            File[] c = f.listFiles();
+            if (c != null) {
+                for (int i = 0; i < c.length; i++) {
+                    deleteRec(c[i]);
+                }
+            }
+        }
+        f.delete();
+    }
+
+    /** POST multipart: [код, Location]. */
+    static String[] postMultipartLocation(String url, byte[] body, String boundary, String cookie) throws Exception {
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        if (cookie != null) {
+            con.setRequestProperty("Cookie", cookie);
+        }
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setInstanceFollowRedirects(false);
+        con.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        con.getOutputStream().write(body);
+        con.getOutputStream().close();
+        int code = con.getResponseCode();
+        String loc = con.getHeaderField("Location");
+        con.disconnect();
+        return new String[]{String.valueOf(code), loc == null ? "" : loc};
+    }
+
+    /** POST multipart: код ответа. */
+    static int postMultipartCode(String url, byte[] body, String boundary, String cookie) throws Exception {
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        if (cookie != null) {
+            con.setRequestProperty("Cookie", cookie);
+        }
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setInstanceFollowRedirects(false);
+        con.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        con.getOutputStream().write(body);
+        con.getOutputStream().close();
+        int code = con.getResponseCode();
+        con.disconnect();
+        return code;
+    }
+
+    /** GET бинарный: [код, тело-байты, Content-Type, Content-Disposition]. */
+    static String[] getWithHeaders(String url, String cookie) throws Exception {
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        if (cookie != null) {
+            con.setRequestProperty("Cookie", cookie);
+        }
+        con.setInstanceFollowRedirects(false);
+        con.connect();
+        int code = con.getResponseCode();
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        java.io.InputStream is = con.getInputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            body.write(buf, 0, n);
+        }
+        is.close();
+        String ct = con.getHeaderField("Content-Type");
+        String cd = con.getHeaderField("Content-Disposition");
+        con.disconnect();
+        return new String[]{String.valueOf(code), new String(body.toByteArray(), "UTF-8"),
+            ct == null ? "" : ct, cd == null ? "" : cd};
     }
 
     static int postCode(String url, String cookie) throws Exception {

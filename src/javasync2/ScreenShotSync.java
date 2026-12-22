@@ -144,6 +144,14 @@ public class ScreenShotSync extends Sync {
             reportCaptureProblemThrottled();
             return;
         }
+        if (res.chambers.size() > W2200ScreenAnalyzer.MAX_CHAMBERS) {
+            // анализатор ограничил список камер (физически их не больше 2);
+            // в chambers уже только первые MAX_CHAMBERS, но размер оригинального
+            // списка индикаторов был больше — информируем в журнал
+            web.WebServer.STATUS.logThrottled("shot-extra-chambers", "WARN",
+                    "Определено больше " + W2200ScreenAnalyzer.MAX_CHAMBERS
+                    + " «камер» — лишние отброшены (ошибка определения, в w2200_status не пишутся)");
+        }
         if (res.chambers.isEmpty()) {
             // окон W2200 на экране нет (ПО камеры не запущено) — это тоже
             // полезное состояние, отправляем «нет данных»

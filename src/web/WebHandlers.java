@@ -635,22 +635,17 @@ public class WebHandlers {
 
     // ------------------------------------------------------------- /files /config /log
 
-    static String filesPage(String username, String filter, String dirKey, int offset) {
+    static String filesPage(String username, String filter, String dirKey, int offset, String upmsg) {
         LinkedHashMap conf = OptionsSync.getConfig();
         HashMap opts = LocalRegSettings.getOptions();
         if (opts == null) {
             opts = ClassConstants.get_Options();
         }
 
-        // набор каталогов клиента
-        ArrayList<String[]> dirs = new ArrayList<String[]>();
-        dirs.add(new String[]{"RunFileDirectory", "Очередь измерений"});
-        dirs.add(new String[]{"ArchiveLocalDirectory", "Локальный архив"});
-        dirs.add(new String[]{"MeasureFilesDirectory", "Обработанные замеры"});
-        dirs.add(new String[]{"OriginalFilesDirectory", "Оригиналы файлов"});
-        dirs.add(new String[]{"SetupFileDirectory", "Настройки/профили"});
+        // набор каталогов клиента: все настроенные директории (скачивание)
+        java.util.List<String[]> dirs = WebFileTransfer.configuredDirs();
         if (dirKey == null || dirKey.length() == 0) {
-            dirKey = "RunFileDirectory";
+            dirKey = dirs.isEmpty() ? "RunFileDirectory" : dirs.get(0)[0];
         }
 
         String path = opts == null ? "" : String.valueOf(opts.get(dirKey));
@@ -678,14 +673,20 @@ public class WebHandlers {
         final int LIMIT = 50;
         int from = Math.max(0, Math.min(offset, Math.max(0, rows.size() - LIMIT)));
         StringBuffer table = new StringBuffer();
-        table.append("<table class=\"table\"><thead><tr><th>Файл</th><th>Размер</th><th>Изменён</th></tr></thead><tbody>");
+        table.append("<table class=\"table\"><thead><tr><th>Файл</th><th>Размер</th><th>Изменён</th><th></th></tr></thead><tbody>");
         if (rows.isEmpty()) {
-            table.append("<tr><td colspan=\"3\" class=\"empty\">Файлов нет (или каталог недоступен)</td></tr>");
+            table.append("<tr><td colspan=\"4\" class=\"empty\">Файлов нет (или каталог недоступен)</td></tr>");
         } else {
             for (int i = from; i < Math.min(from + LIMIT, rows.size()); i++) {
                 String[] r = (String[]) rows.get(i);
+                // скачивание — только для файлов с разрешённым расширением
+                String dl = WebFileTransfer.extAllowed(r[0])
+                        ? "<a class=\"btn btn-ghost btn-small\" href=\"/files/download?dir=" + dirKey
+                        + "&amp;name=" + WebServer.esc(WebRoutes.urlEncode(r[0])) + "\" title=\"Скачать файл\">↓</a>"
+                        : "<span class=\"muted\" title=\"Расширение не входит в список разрешённых\">—</span>";
                 table.append("<tr><td>" + WebServer.esc(r[0]) + "</td><td class=\"nowrap\">"
-                        + WebServer.fmtBytes(Long.parseLong(r[1])) + "</td><td class=\"nowrap\">" + r[2] + "</td></tr>");
+                        + WebServer.fmtBytes(Long.parseLong(r[1])) + "</td><td class=\"nowrap\">" + r[2]
+                        + "</td><td class=\"nowrap\" style=\"text-align:center\">" + dl + "</td></tr>");
             }
         }
         table.append("</tbody></table>");
@@ -707,7 +708,36 @@ public class WebHandlers {
                     + "</div>";
         }
 
+        // сообщение о результате загрузки (POST /files/upload)
+        String upmsgHtml = "";
+        if (upmsg != null && upmsg.length() > 0) {
+            boolean ok = upmsg.startsWith("Файл ");
+            upmsgHtml = "<div class=\"alert " + (ok ? "alert-ok" : "alert-error") + "\">"
+                    + WebServer.esc(upmsg) + "</div>\n";
+        }
+
+        // форма загрузки в SetupFileDirectory (только администратору);
+        // показывается, когда каталог настроен
+        String uploadPanel = "";
+        if (WebSessions.isAdminByUser(username)) {
+            java.io.File setupDir = WebFileTransfer.dirByKey("SetupFileDirectory");
+            if (setupDir != null && setupDir.isDirectory()) {
+                uploadPanel = "<div class=\"panel\"><div class=\"panel-head\">Загрузка файла в каталог «Настройки/профили»</div>\n"
+                        + "<form method=\"post\" action=\"/files/upload?dir=SetupFileDirectory\" enctype=\"multipart/form-data\" class=\"upload-form\">\n"
+                        + "<div class=\"muted\" style=\"margin-bottom:8px\">Каталог: " + WebServer.esc(setupDir.getPath())
+                        + " · при совпадении имени существующий файл перезаписывается · разрешённые расширения: "
+                        + WebServer.esc(WebFileTransfer.extListForPage()) + " · максимум " + WebFileTransfer.MAX_UPLOAD_MB + " МБ</div>\n"
+                        + "<input type=\"file\" name=\"file\" required>\n"
+                        + "<button type=\"submit\" class=\"btn btn-primary\">Загрузить в каталог настроек</button>\n"
+                        + "</form></div>\n";
+            } else {
+                uploadPanel = "<div class=\"panel\"><div class=\"panel-head\">Загрузка файла в каталог «Настройки/профили»</div>"
+                        + "<div class=\"muted\">Каталог не настроен в опциях программы (SetupFileDirectory) — загрузка недоступна</div></div>\n";
+            }
+        }
+
         String body = "<div class=\"page-head\"><h1>Файлы</h1></div>\n"
+                + upmsgHtml
                 + "<div class=\"filters\">"
                 + dirLinks.toString()
                 + "<form method=\"get\" action=\"/files\" class=\"inline-form\">"
@@ -716,7 +746,8 @@ public class WebHandlers {
                 + "<button type=\"submit\" class=\"btn btn-small\">Найти</button>"
                 + "</form></div>\n"
                 + "<div class=\"panel\"><div class=\"panel-head\">Каталог: " + WebServer.esc(path == null ? "" : path) + "</div>"
-                + table.toString() + nav + "</div>";
+                + table.toString() + nav + "</div>"
+                + uploadPanel;
         return page("Файлы", "files", username, body, null);
     }
 

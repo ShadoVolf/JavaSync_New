@@ -202,7 +202,32 @@ public class WebRoutes {
                 } catch (NumberFormatException ex) {
                     offset = 0;
                 }
-                html(t, WebHandlers.filesPage(user, filter, dir, offset));
+                html(t, WebHandlers.filesPage(user, filter, dir, offset, q.get("upmsg")));
+            } else if (path.equals("/files/download")) {
+                //Скачивание файла из настроенного каталога (белый список
+                //расширений — WebFileTransfer.DOWNLOAD_EXT); сессия уже
+                //проверена выше
+                Map<String, String> q = query(t);
+                WebFileTransfer.download(t, q);
+            } else if (path.equals("/files/upload")) {
+                //Загрузка файла в SetupFileDirectory (multipart/form-data) —
+                //только Администратору; результат показывается на /files
+                if (!"POST".equals(t.getRequestMethod())) {
+                    redirect(t, "/files");
+                    return;
+                }
+                if (!WebSessions.isAdmin(token(t))) {
+                    out(t, 403, "text/plain; charset=utf-8",
+                            "Загрузка файлов доступна только Администратору".getBytes("UTF-8"));
+                    return;
+                }
+                Map<String, String> q = query(t);
+                String[] r = WebFileTransfer.upload(q, t);
+                if ("200".equals(r[0])) {
+                    redirect(t, "/files?dir=SetupFileDirectory&upmsg=" + urlEncode(r[1]));
+                } else {
+                    redirect(t, "/files?upmsg=" + urlEncode(r[1]));
+                }
             } else if (path.equals("/config")) {
                 html(t, WebHandlers.configPage(user));
             } else if (path.equals("/log")) {

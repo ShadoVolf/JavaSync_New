@@ -108,6 +108,8 @@ public class CSS {
             + ".badge-warn { background: rgba(191,111,0,.18); color: #b45309; }\n"
             + "[data-theme=\"dark\"] .badge-warn { color: #fcd34d; }\n"
             + ".shot-img { display: block; width: 100%; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--table-hover); }\n"
+            + ".upload-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }\n"
+            + ".upload-form input[type=\"file\"] { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; background: var(--panel); color: var(--text); max-width: 100%; }\n"
             + "footer { padding: 20px; text-align: center; color: var(--muted); font-size: 12px; }\n";
 
     /** JS переключения темы (вставляется во все страницы). */
