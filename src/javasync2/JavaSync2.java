@@ -295,6 +295,34 @@ public class JavaSync2 {
                 "Sync client started, web UI "
                 + (web.WebServer.started ? "active" : "disabled (WebEnabled != 1 in Sync.config)"));
 
+        //Событие состояния установки: Старт (журнал installation_state_log
+        //на сервере; таблица создаётся автоматически). В сообщении - причина
+        //запуска (автостарт/web-интерфейс) и версия клиента.
+        try {
+            String startMessage = "Запуск программы синхронизации (автостарт"
+                    + (syncResult != null ? ", результат: " + syncResult : "")
+                    + "), версия " + web.WebServer.appVersion();
+            new utyl().SendStateEvent("Start", startMessage);
+        } catch (Throwable t) {
+            System.err.println("SendStateEvent Start: " + t);
+        }
+
+        //Стоп при завершении JVM (Ctrl+C, закрытие окна консоли, logout):
+        //daemon-поток не помешает быстрому выходу; событие уходит на сервер
+        //fire-and-forget, отправка не блокирует завершение.
+        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String stopMessage = "Остановка программы синхронизации (завершение JVM)";
+                    new utyl().SendStateEvent("Stop", stopMessage);
+                    // daemon-потоку нужно время дойти до сервера
+                    try { Thread.sleep(1500L); } catch (InterruptedException ignore) {}
+                } catch (Throwable t) {
+                    // завершение не должно падать
+                }
+            }
+        }, "state-stop-hook"));
+
        /* Timer a_timer = new Timer();
         AccidentTimer ac = new AccidentTimer();
         a_timer.scheduleAtFixedRate(ac, 60*1000, 5*60*1000);

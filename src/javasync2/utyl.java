@@ -456,6 +456,62 @@ private void ChangeServer(){
       return result;
   }
   /**
+   * Отправка событий состояния установки (Start/Stop) на сервер.
+   *
+   * Сервлет Programs (команда StateEvent) пишет строку в таблицу
+   * installation_state_log: Event, Message, DateTime, Serial, IP, ID.
+   * Таблица создаётся на сервере автоматически при первом событии.
+   * Асинхронно (fire-and-forget) как SendError: не блокирует запуск и
+   * завершение программы.
+   *
+   * @param Event "Start" | "Stop"
+   * @param Message сообщение события (например, причина остановки)
+   */
+  public boolean SendStateEvent(final String Event, final String Message) {
+      try {
+          final HashMap temp = new HashMap();
+          final String ID = getID();
+          temp.put("ID", ID);
+          temp.put("Program_ID", ID);
+          temp.put("IP", getIPLocal());
+          temp.put("Event", Event);
+          temp.put("Message", Message);
+          temp.put("DateTime", getDateTimeString());
+          String Serial;
+          try {
+              Serial = OptionsSync.getConfig().get("Serial#").toString();
+          } catch (Throwable ex) {
+              Serial = LocalRegSettings.getValue("Serial");
+          }
+          if (Serial == null || Serial.trim().length() == 0) {
+              Serial = "-------";
+          }
+          temp.put("Serial", Serial);
+          temp.put("Command", "StateEvent");
+          Thread sender = new Thread(new Runnable() {
+              public void run() {
+                  long t0 = System.currentTimeMillis();
+                  Object te = Send.Data(temp, "Programs", ServerIP, ServerPort);
+                  long dt = System.currentTimeMillis() - t0;
+                  JavaSync2.TimingLog("StateEvent/" + Event + " (" + dt + " ms) → "
+                          + (te != null ? te.toString() : "null"));
+                  if (te == null) {
+                      // Сервер недоступен: в журнал программы (web-страница /log)
+                      web.WebServer.STATUS.log("WARN", "Событие " + Event
+                              + " не отправлено (сервер недоступен): " + Message,
+                              "State event " + Event + " not sent (server unavailable): " + Message);
+                  }
+              }
+          }, "state-event-sender");
+          sender.setDaemon(true);
+          sender.start();
+          return true;
+      } catch (Throwable ex) {
+          System.err.println("SendStateEvent: " + ex);
+          return false;
+      }
+  }
+  /**
    * Отправка сообщений об ошибке выполнения.
    * Асинхронно (fire-and-forget): не блокирует старт/синхронизацию,
    * т.к. ErrorLog_Servlet на сервере может занимать ~20 с.
