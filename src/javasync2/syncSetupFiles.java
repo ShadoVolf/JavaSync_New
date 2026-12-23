@@ -18,6 +18,12 @@ import java.util.Vector;
  */
 public class syncSetupFiles extends Sync {
 private int time;
+    //Код НАБОРА файлов установки (machines.Setup_M_Type ?? M_Type, см.
+    //utyl.getSetupType): Setup-файлы Saunders старого типа ведутся в
+    //отдельном наборе 27, при этом machines.M_Type остаётся 1 (код типа
+    //уходит в данные измерений — MeasureSQL/DashBoard_New). Реальный тип
+    //машины (M_ID) остаётся для особых масок «8» и калибровок.
+    private String Setup_ID;
     public syncSetupFiles(String ID, String Server, int ServerPort) {
         super(ID, Server, ServerPort);
         time=2;
@@ -54,6 +60,7 @@ private int time;
           OptionsPro=u.LoadOptions(ID);
           //M_ID лениво (раньше брался из конструктора Sync): кэш ClassConstants
           M_ID = u.getMachineType(ID);
+          Setup_ID = u.getSetupType(ID);
           refreshServerFields();
         boolean hadFiles=false;
         LocalFileSearch find = new LocalFileSearch();
@@ -170,7 +177,7 @@ private int time;
                         u.deleteFile(fa.createPath(f1));
                         if ((Boolean)f1.get("Update")){
                             HashMap usl = new HashMap();
-                            usl.put("M_Type", M_ID);
+                            usl.put("M_Type", Setup_ID);
                             usl.put("FileName", f1.get("File").toString());
                             usl.put("Status", "3");
                             usl.put("FileType", fileType);
@@ -184,7 +191,7 @@ private int time;
                 }
             }
             HashMap usl = new HashMap();
-            usl.put("M_Type", M_ID);
+            usl.put("M_Type", Setup_ID);
             usl.put("FileType", fileType);
             usl.put("Status", "3");
             usl.put("Sort", "0");

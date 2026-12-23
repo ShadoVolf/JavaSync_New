@@ -780,6 +780,35 @@ private void ChangeServer(){
      result=temp.get("M_ID").toString();
      return result;
  }
+
+ /**
+  * Код НАБОРА файлов установки (machines.Setup_M_Type ?? machines.M_Type).
+  *
+  * Раздельные Setup-файлы Saunders старого/нового формата: колонка
+  * machines.Setup_M_Type (миграция в репозитории сервера Main,
+  * sql/2026-12-23_machines_setup_m_type.sql) выделяет установке отдельный
+  * набор файлов установки, НЕ меняя machines.M_Type — код M_Type менять
+  * нельзя: он уходит в данные измерений (MeasureSQL пишет его в psi_data),
+  * DashBoard_New выбирает по нему конфигурации протоколов. Сервер
+  * возвращает резолвнутый код в ключе Setup_Type ответа getMachineServlet
+  * (testSetupFiles/Write_Setup_Files на сервере ведут набор по тому же
+  * коду); на старом сервере (ключа нет) и при пустой колонке — M_Type,
+  * как раньше. Используется ТОЛЬКО циклом файлов установки
+  * (syncSetupFiles); данные измерений и калибровки ведутся как прежде.
+  */
+ public  String getSetupType(String ID){
+     HashMap temp=getMachine(ID);
+     return resolveSetupType(temp.get("Setup_Type"), temp.get("Type"));
+ }
+
+ /** Резолв кода набора Setup-файлов: setupType ?? machineType (см. getSetupType). */
+ static String resolveSetupType(Object setupType, Object machineType){
+     if (setupType != null && setupType.toString().trim().length() > 0
+             && !setupType.toString().trim().equals("null")) {
+         return setupType.toString().trim();
+     }
+     return machineType == null ? null : machineType.toString();
+ }
  
  public  void saveToDisk(HashMap file,String Path){
      FileOutputStream fos;

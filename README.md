@@ -462,21 +462,43 @@ Value удваивается перед отправкой, сервер «съ�
 
 ## Раздельные Setup-файлы установок Saunders (старый / новый тип)
 
-Setup-файлы Saunders старого и нового формата несовместимы, а сервер хранит
-файлы установки по коду типа `machines.M_Type`: машины с одинаковым M_Type
-получают файлы установки друг друга. Чтобы синхронизировать старый и новый
-формат раздельно, установке старого типа (W2200(72739)) присваивается
-отдельный код `M_Type = 27`; остальные Saunders остаются `M_Type = 1`.
-Поле `machines.Type` остаётся `'Saunders'` — это имя используется как ключ
-в других проектах; меняется только числовой код. Клиентских изменений не
-требуется: цикл `syncSetupFiles` запрашивает M_Type у сервера
-(`getMachineServlet`) и передаёт его во все сервлеты файлов установки —
-файлы старого формата уйдут в отдельный набор «27» автоматически.
-Данные измерений (Run-файлы) синхронизируются по ID машины
-(`Runs_Sync` шлёт `M_ID = machines.ID`) и на M_Type не зависят.
-SQL: `machines_old_saunders_setup.sql` (UPDATE для существующей БД + полный
-дамп с раздельными типами для новой). Новым установкам старого типа
-указывайте `M_Type = 27`.
+Setup-файлы Saunders старого и нового формата несовместимы, а сервер ведёт
+файлы установки по коду набора. **Менять `machines.M_Type` нельзя**: код
+типа уходит в данные измерений и используется для определения типа
+установок в смежных проектах — MeasureSQL читает `machines.M_Type` по IP
+установки и штампует его в `psi_data`/`SetupData`/`PostProcessData`
+(Main.cpp ~394), DashBoard_New ветвится по кодам (`Statistik/Data.py`:
+`Machine_Type == 25`, 4 ветки) и выбирает конфигурации протоколов по коду
+(`Make_Measure.py`: `ms_table_headers.Machine_Type`),
+`Auto_Protocol/db.py` фильтрует по `Machine_Type`. Вариант «отдельный
+M_Type=27 в machines» (коммит a3bc28c) отменён — история и причины в
+комментарии `saunders_setup_files_separation.sql`.
+
+**Решение — новая колонка `machines.Setup_M_Type`** (код набора файлов
+установки; NULL/пусто → файлы ведутся по `M_Type`, как раньше):
+
+```
+machines.Setup_M_Type (NULL → M_Type)
+  → getMachineServlet / programs.getMachine: ключ Setup_Type ответа
+  → клиент syncSetupFiles: utyl.getSetupType → Setup_ID в параметрах
+    M_Type сервлетов Get_Setup_Files_Table / Send_Setup_File
+  → сервер Files.testSetupFiles / Write_Setup_Files: тот же резолв
+    (Setup_Type ?? Type) для выгрузки и сравнения файлов
+```
+
+Установке старого типа W2200(72739) задано `Setup_M_Type = 27` — её
+Setup-файлы ведутся отдельным набором; остальные Saunders остаются
+`M_Type = 1`, `Setup_M_Type = NULL`. Поле `machines.Type` остаётся
+`'Saunders'` (ключ в других проектах), `M_Type` — 1: данные измерений
+MeasureSQL/DashBoard_New не затрагиваются; калибровки и особые маски
+(`M_ID == "8"`) по-прежнему берутся от реального типа машины.
+
+Обратная совместимость на каждом шаге: сервер без колонки (до ALTER TABLE)
+работает по M_Type; клиент со старым сервером (без ключа Setup_Type) — тоже
+(SQL: `saunders_setup_files_separation.sql`; сервер: репозиторий Main,
+ветка `fix/saunders-setup-m-type`, миграция
+`sql/2026-12-23_machines_setup_m_type.sql`). Новым установкам старого типа
+указывайте `Setup_M_Type = 27`.
 
 ## Состав кода
 
