@@ -435,13 +435,23 @@ private void ChangeServer(){
    * Обновляет опции программы в БД из локального файла
    * @param ID
    * @param data
-   * @return 
+   * @return
    */
   public boolean UpdateOptions(String ID, ArrayList data){
       boolean result=  false;
       HashMap out = new HashMap();
       out.put("ID", ID);
-      out.put("Options", data);
+      //Символы «\» в значениях настроек СЪЕДАЮТСЯ при сохранении: сервлет
+      //Programs на сервере подставляет значения в MySQL строковым ЛИТЕРАЛОМ,
+      //а MySQL в литералах интерпретирует «\x» как «x» (\→ пропадает, \' → ',
+      //\\ → \). Поэтому «.+\.mdb» ложилось в БД как «.+.mdb», «C:\Dir» — как
+      //«C:Dir». Компенсация на клиенте: удваиваем «\» в значениях ПЕРЕД
+      //отправкой — сервер «съедает» один уровень, в БД сохраняется исходное
+      //значение. Удвоение симметрично: реально набранные «\\» превращаются в
+      //«\\\\» и после съедания остаются «\\». Если сервер перейдёт на
+      //PreparedStatement (экранирование на его стороне), это удвоение
+      //нужно убрать (одна строка ниже).
+      out.put("Options", doubleBackslashesInValues(data));
       out.put("Command", "UpdateOptions");
       long t0 = System.currentTimeMillis();
       HashMap te = (HashMap)Send.Data(out,"Programs", ServerIP, ServerPort);
@@ -454,6 +464,41 @@ private void ChangeServer(){
           result= false;
       }
       return result;
+  }
+
+  /**
+   * Удваивает символы «\» в полях Value строк настроек перед отправкой на
+   * сервер (см. UpdateOptions — компенсация съедания «\» строковым
+   * литералом MySQL на сервере). Строки без «\» не изменяются, ключи
+   * Parametr не трогаются, не-HashMap строки проходят как есть.
+   * @param data список HashMap {Parametr, Value}
+   * @return новый список с исправленными значениями
+   */
+  static ArrayList doubleBackslashesInValues(ArrayList data){
+      if (data == null) {
+          return null;
+      }
+      ArrayList fixed = new ArrayList();
+      for (Iterator it = data.iterator(); it.hasNext();) {
+          Object row = it.next();
+          if (row instanceof HashMap) {
+              HashMap src = (HashMap) row;
+              HashMap copy = new HashMap();
+              for (Iterator e = src.entrySet().iterator(); e.hasNext();) {
+                  Map.Entry en = (Map.Entry) e.next();
+                  Object v = en.getValue();
+                  if (v instanceof String && "Value".equals(en.getKey())) {
+                      copy.put(en.getKey(), ((String) v).replace("\\", "\\\\"));
+                  } else {
+                      copy.put(en.getKey(), v);
+                  }
+              }
+              fixed.add(copy);
+          } else {
+              fixed.add(row);
+          }
+      }
+      return fixed;
   }
   /**
    * Отправка событий состояния установки (Start/Stop) на сервер.
