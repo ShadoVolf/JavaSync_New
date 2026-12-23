@@ -92,6 +92,42 @@ public class W2200ScreenAnalyzer {
         }
     }
 
+    /** Уровень важности сообщения: информационное (Run Finished и пр.). */
+    public static final int SEV_INFO = 0;
+    /** Уровень важности сообщения: остановлено оператором. */
+    public static final int SEV_OPERATOR_STOP = 1;
+    /** Уровень важности сообщения: ошибка (Chamber Timeout и пр.). */
+    public static final int SEV_ERROR = 2;
+
+    /**
+     * Сообщение на экране W2200 (модальный диалог), привязанное к камере.
+     * У одной установки их может быть НЕСКОЛЬКО одновременно: например,
+     * «Chamber Timeout: Unable to reach temperature…» (Retry/Cancel) у
+     * камеры 1 и «Run Finished …» (OK) у камеры 2.
+     */
+    public static class ScreenMessage {
+        /** Распознанный текст (несколько строк блока через пробел). */
+        public String text;
+        /** Рамка текста сообщения на скриншоте. */
+        public int x, y, w, h;
+        /** Уровень важности: SEV_INFO / SEV_OPERATOR_STOP / SEV_ERROR. */
+        public int severity = SEV_INFO;
+        /** Камера (1/2) по вертикальному положению диалога; 0 — не определена. */
+        public int chamber;
+
+        /** Уровень по-русски для журналов и подписей. */
+        public String severityRu() {
+            switch (severity) {
+                case SEV_ERROR:
+                    return "ОШИБКА";
+                case SEV_OPERATOR_STOP:
+                    return "остановлено оператором";
+                default:
+                    return "информация";
+            }
+        }
+    }
+
     /** Результат анализа экрана: список камер + аннотированный PNG. */
     public static class ScreenResult {
         public List chambers = new ArrayList();
@@ -99,6 +135,8 @@ public class W2200ScreenAnalyzer {
         public int width, height;
         /** Текст сообщения на экране (диалог с кнопкой OK); null — сообщения нет. */
         public String message;
+        /** ВСЕ сообщения на экране (диалоги OK/Retry/Cancel) с камерами и уровнями. */
+        public List messages = new ArrayList();
         /** Имя файла данных W2200 из заголовка окна (например "211226"); null — не распознано. */
         public String dataFile;
         /** Рамка сообщения на скриншоте (0 — нет). */
@@ -206,6 +244,38 @@ public class W2200ScreenAnalyzer {
         {"u", "#...#", "#...#", "#...#", "#...#", "#...#", ".####"},
         {"u", "#...#", "#...#", "#...#", "#...#", "#..##", ".##.#"},
         {"w", "#..#..#", "#..#..#", "#.#.#.#", "#.#.#.#", ".#...#.", ".#...#."},
+        // ---- Варианты точного масштаба из диалога «Chamber Timeout»
+        // (W-2200 рисует текст этого диалога крупнее и грубее прочего;
+        // шаблоны сняты с реального JPEG-скрина станции, текст известен:
+        // «Unable to reach temperature. / Press Cancel to stop the run.»).
+        // Новые буквы U/P и точные варианты остальных — без них «Unable to
+        // reach temperature» читается как «Cneble 2o reech 2emnere2ure».
+        {".", "#", "#"},
+        {"C", "..####", ".#....", "#.....", "#.....", "#.....", "#.....", ".#....", "..###."},
+        {"P", "####.", "#...#", "#...#", "#...#", "####.", "#....", "#....", "#...."},
+        {"U", "#....#", "#....#", "#....#", "#....#", "#....#", "#....#", "##...#", ".####."},
+        {"a", "####", "...#", ".###", "#..#", "#..#", "####"},
+        {"b", "#....", "#....", "#.##.", "##..#", "#...#", "#...#", "##..#", "####."},
+        {"c", ".###", "##..", "#...", "#...", "##..", ".###"},
+        {"e", ".###", "#..#", "####", "#...", "##..", ".###"},
+        {"e", ".###", "#..#", "####", "#...", "#...", ".###"},
+        {"h", "#....", "#....", "#.###", "##..#", "#...#", "#...#", "#...#", "#...#"},
+        {"l", "#", "#", "#", "#", "#", "#", "#", "#"},
+        {"m", "#######", "##.#..#", "#..#..#", "#..#..#", "#..#..#", "#..#..#"},
+        {"n", "#.###", "##..#", "#...#", "#...#", "#...#", "#...#"},
+        {"o", ".###.", "##..#", "#...#", "#...#", "##..#", ".###."},
+        {"o", ".###.", "##..#", "#...#", "#...#", "#...#", ".###."},
+        {"p", "#.##.", "##..#", "#...#", "#...#", "##..#", "####.", "#....", "#...."},
+        {"r", "###", "##.", "#..", "#..", "#..", "#.."},
+        {"s", ".##", "#..", "##.", "..#", "..#", "###"},
+        {"t", ".#..", ".#..", "####", ".#..", ".#..", ".#..", ".#..", ".###"},
+        {"t", ".#..", ".#..", "###.", ".#..", ".#..", ".#..", ".#..", ".###"},
+        {"u", "#...#", "#...#", "#...#", "#...#", "#...#", ".####"},
+        // Цифры точного масштаба из строки «…01:57:37...» (диалог Status,
+        // 8 px): без них «7» читается как «2», «3» — как «5».
+        {"7", "#####", "...#.", "...#.", "..#..", "..#..", ".#...", ".#...", ".#..."},
+        {"3", "####", "...#", "...#", ".##.", "...#", "...#", "...#", "###."},
+        {"3", ".###.", "#..#.", "#...#", "#..##", "#####", "...#.", "...#.", "###.."},
     };
 
     /** Порог бинаризации текста (тёмный текст на светлом фоне полей). */
@@ -532,13 +602,21 @@ public class W2200ScreenAnalyzer {
             res.chambers.add(ci);
         }
         res.dataFile = findTitleFile(img, inds, res);
-        MessageInfo mi = findPopupMessage(img);
-        if (mi != null) {
-            res.message = mi.text;
-            res.msgX = mi.x;
-            res.msgY = mi.y;
-            res.msgW = mi.w;
-            res.msgH = mi.h;
+        List msgs = findPopupMessages(res.chambers);
+        res.messages = msgs;
+        // Для совместимости: message — самое ВАЖНОЕ сообщение (ошибка важнее
+        // остановки оператором, та важнее информации), при равенстве — верхнее.
+        int bestSev = -1;
+        for (int i = 0; i < msgs.size(); i++) {
+            ScreenMessage sm = (ScreenMessage) msgs.get(i);
+            if (sm.severity > bestSev) {
+                bestSev = sm.severity;
+                res.message = sm.text;
+                res.msgX = sm.x;
+                res.msgY = sm.y;
+                res.msgW = sm.w;
+                res.msgH = sm.h;
+            }
         }
         res.annotatedPng = annotate(img, res);
         return res;
@@ -1159,72 +1237,496 @@ public class W2200ScreenAnalyzer {
     }
 
     /**
-     * Сообщение на экране W2200: модальный диалог с кнопкой OK — пара
-     * глифов «O»+«K» (ширина 5..9 / 4..7, зазор 1..4, высота 7..10) в
-     * строке, а ВЫШЕ кнопки в пределах 90 px — строка текста высотой
-     * 7..14 шириной до 400 px (например «Run Finished 21-Dec-2026
-     * 16:05:29...»). Возвращается БЛИЖАЙШАЯ к кнопке подходящая строка.
+     * Сообщение на экране W2200 (совместимость): текст самого важного
+     * сообщения из findPopupMessages().
      */
     static MessageInfo findPopupMessage(BufferedImage img) {
+        List msgs = findPopupMessages(null);
+        if (msgs.isEmpty()) {
+            return null;
+        }
+        ScreenMessage best = (ScreenMessage) msgs.get(0);
+        for (int i = 0; i < msgs.size(); i++) {
+            ScreenMessage sm = (ScreenMessage) msgs.get(i);
+            if (sm.severity > best.severity) {
+                best = sm;
+            }
+        }
+        MessageInfo mi = new MessageInfo();
+        mi.text = best.text;
+        mi.x = best.x;
+        mi.y = best.y;
+        mi.w = best.w;
+        mi.h = best.h;
+        return mi;
+    }
+
+    /**
+     * ВСЕ сообщения на экране W2200: модальные диалоги, найденные по РЯДУ
+     * КНОПОК. Кнопки узнаются по глифам интерфейсного шрифта:
+     *   - «OK» — пара «O»+«K» (ширина 5..9 / 4..7, зазор 0..4, высота 8..10);
+     *   - «Cancel» — 6 глифов C,a,n,c,e,l (диалог «Chamber Timeout»);
+     *   - «Retry» — 4 глифа R,e,t,r (тот же диалог, глифа «y» в наборе нет).
+     *
+     * Кнопка подтверждается РАМКОЙ (сплошная тёмная горизонтальная линия
+     * сверху и снизу) — отсекает ложные «O»+«K» в обычном тексте (например,
+     * «SAUNDERS & ASSOCIATES» в подвале окна, дававшие мусорные сообщения).
+     *
+     * Над рядом кнопок в пределах 100 px собирается БЛОК строк (зазор между
+     * строками <= 12 px, высота строки 7..16, ширина <= 460 px, окно по X —
+     * кнопки -170/+60 px: дальше текст вне диалога), например
+     * «Unable to reach temperature. Press Retry to try again. Press Cancel
+     * to stop the run.» или «Run Finished 21-Dec-2026 16:05:29...».
+     *
+     * Диалоги дедуплицируются по положению (та же кнопка находится при
+     * разных высотах строки). Каждому сообщению присваиваются камера (по
+     * вертикали — диалог висит над окном своей камеры) и уровень важности
+     * по тексту (classifySeverity): ошибка «Unable to reach temperature»,
+     * остановка «Run stopped by operator», прочее — информация.
+     *
+     * chambers может быть null (камеры не найдены) — тогда chamber = 0.
+     */
+    static List findPopupMessages(List chambers) {
+        List found = new ArrayList();
         for (int y = 0; y + 12 <= maskH; y++) {
             for (int hh = 8; hh <= 10; hh++) {
                 List gl = clustersSingle(darkLo, 0, maskW - 1, y, y + hh);
-                if (gl.size() < 2 || gl.size() > 60) {
+                // 150: плотные строки (диалог «Chamber Timeout» на фоне таблицы)
+                // дают больше 60 кластеров на весь экран — их нельзя терять
+                if (gl.size() < 2 || gl.size() > 150) {
                     continue;
                 }
-                for (int k = 0; k + 1 < gl.size(); k++) {
+                // якоря кнопок в этой строке: int[]{gx0, gx1}
+                List anchors = new ArrayList();
+                for (int k = 0; k < gl.size(); k++) {
                     int[] a = (int[]) gl.get(k);
-                    int[] b = (int[]) gl.get(k + 1);
-                    int aw = a[1] - a[0] + 1, bw = b[1] - b[0] + 1;
-                    int gap = b[0] - a[1] - 1;
-                    if (aw < 5 || aw > 9 || bw < 4 || bw > 7 || gap < 0 || gap > 4) {
+                    int aw = a[1] - a[0] + 1;
+                    if (aw < 4 || aw > 9) {
                         continue;
                     }
-                    if (matchGlyphT(darkLo, a[0], y, a[1], y + hh, GLYPHS_UI, 0) != 'O') {
+                    if (k + 1 < gl.size()) {
+                        int[] b = (int[]) gl.get(k + 1);
+                        int bw = b[1] - b[0] + 1;
+                        int gap = b[0] - a[1] - 1;
+                        if (bw >= 4 && bw <= 7 && gap >= 0 && gap <= 4
+                                && matchGlyphT(darkLo, a[0], y, a[1], y + hh, GLYPHS_UI, 0) == 'O'
+                                && matchGlyphT(darkLo, b[0], y, b[1], y + hh, GLYPHS_UI, 0) == 'K') {
+                            anchors.add(new int[]{a[0], b[1]});
+                        }
+                    }
+                    if (k + 5 < gl.size()
+                            && matchWordAt(gl, k, new String[]{"CO", "ae", "n", "c", "e", "l"}, y, hh, 5)) {
+                        // «Cancel»: мелкий шрифт систематически путает C->O, a->e
+                        int[] l = (int[]) gl.get(k + 5);
+                        anchors.add(new int[]{a[0], l[1]});
+                    }
+                    if (k + 3 < gl.size()
+                            && matchWordAt(gl, k, new String[]{"R", "e", "t", "r"}, y, hh, 3)) {
+                        // «Retry»: 3 из 4 — глифы «r»+«y» могут слиться в один блоб
+                        int[] l = (int[]) gl.get(k + 3);
+                        anchors.add(new int[]{a[0], l[1]});
+                    }
+                }
+                if (anchors.isEmpty()) {
+                    continue;
+                }
+                // якоря одной строки: рядом стоящие кнопки (Retry+Cancel,
+                // зазор до 100 px) — ОДИН диалог
+                Collections.sort(anchors, new Comparator() {
+                    public int compare(Object o1, Object o2) {
+                        return ((int[]) o1)[0] - ((int[]) o2)[0];
+                    }
+                });
+                List groups = new ArrayList();
+                int[] cur = null;
+                for (int i = 0; i < anchors.size(); i++) {
+                    int[] an = (int[]) anchors.get(i);
+                    if (cur != null && an[0] - cur[1] <= 100) {
+                        cur[1] = Math.max(cur[1], an[1]);
                         continue;
                     }
-                    if (matchGlyphT(darkLo, b[0], y, b[1], y + hh, GLYPHS_UI, 0) != 'K') {
+                    cur = new int[]{an[0], an[1]};
+                    groups.add(cur);
+                }
+                for (int gi = 0; gi < groups.size(); gi++) {
+                    int[] g = (int[]) groups.get(gi);
+                    // рамка хотя бы одной кнопки группы
+                    boolean framed = false;
+                    for (int i = 0; i < anchors.size() && !framed; i++) {
+                        int[] an = (int[]) anchors.get(i);
+                        if (an[0] >= g[0] && an[1] <= g[1]) {
+                            framed = isButtonFrame(an[0], an[1], y, y + hh);
+                        }
+                    }
+                    if (!framed) {
                         continue;
                     }
-                    int wx0 = Math.max(0, a[0] - 300);
-                    int wx1 = Math.min(maskW - 1, b[1] + 120);
-                    List rows = textLines(darkLo, wx0, Math.max(0, y - 90), wx1, y - 6, 2);
-                    for (int ri = rows.size() - 1; ri >= 0; ri--) {
-                        int[] ln = (int[]) rows.get(ri);
-                        int mh = ln[1] - ln[0] + 1;
-                        if (mh < 7 || mh > 14) {
-                            continue;
-                        }
-                        List mgl = clustersSingle(darkLo, wx0, wx1, ln[0], ln[1]);
-                        if (mgl.isEmpty()) {
-                            continue;
-                        }
-                        int[] first = (int[]) mgl.get(0);
-                        int[] last = (int[]) mgl.get(mgl.size() - 1);
-                        if (last[1] - first[0] + 1 > 400) {
-                            continue;
-                        }
-                        String txt = recognizeUI(darkLo, first[0], ln[0], last[1], ln[1], true);
-                        int known = 0;
-                        for (int ci = 0; ci < txt.length(); ci++) {
-                            if (txt.charAt(ci) != '?') {
-                                known++;
-                            }
-                        }
-                        if (known >= 5) {
-                            MessageInfo mi = new MessageInfo();
-                            mi.text = txt;
-                            mi.x = first[0] - 4;
-                            mi.y = ln[0] - 3;
-                            mi.w = last[1] - first[0] + 9;
-                            mi.h = mh + 6;
-                            return mi;
-                        }
+                    MessageInfo mi = collectMessageBlock(g[0], g[1], y, hh);
+                    if (mi == null) {
+                        continue;
                     }
+                    ScreenMessage sm = new ScreenMessage();
+                    sm.text = mi.text;
+                    sm.x = mi.x;
+                    sm.y = mi.y;
+                    sm.w = mi.w;
+                    sm.h = mi.h;
+                    sm.severity = classifySeverity(mi.text);
+                    assignChamber(sm, chambers);
+                    found.add(sm);
                 }
             }
         }
-        return null;
+        found = dedupMessages(found);
+        return found;
+    }
+
+    /**
+     * Слово из expected.length глифов подряд (зазоры между глифами 0..4):
+     * не менее minMatch позиций совпали. expected[j] — ДОПУСТИМЫЕ символы
+     * позиции (несколько вариантов: мелкий шрифт систематически путает
+     * «C»->«O», «a»->«e»; JPEG размывает тонкие глифы).
+     */
+    static boolean matchWordAt(List gl, int k, String[] expected, int y, int hh, int minMatch) {
+        if (k + expected.length > gl.size()) {
+            return false;
+        }
+        int matched = 0;
+        int prevEnd = -1;
+        for (int j = 0; j < expected.length; j++) {
+            int[] g = (int[]) gl.get(k + j);
+            int gw = g[1] - g[0] + 1;
+            if (gw < 1 || gw > 12) {
+                return false;
+            }
+            if (prevEnd >= 0 && g[0] - prevEnd - 1 > 4) {
+                return false;
+            }
+            char ch = matchGlyphT(darkLo, g[0], y, g[1], y + hh, GLYPHS_UI, 0);
+            boolean ok = false;
+            for (int v = 0; v < expected[j].length(); v++) {
+                if (expected[j].charAt(v) == ch) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (ok) {
+                matched++;
+            } else {
+                if (j == 0 || expected.length - j + matched - 1 < minMatch) {
+                    return false; // первый глиф мимо или minMatch уже не набрать
+                }
+            }
+            prevEnd = g[1];
+        }
+        return matched >= minMatch;
+    }
+
+    /**
+     * Рамка кнопки: сплошная тёмная горизонтальная линия (непрерывный
+     * отрезок не менее 2/3 ширины зоны) сверху ИЛИ снизу от глифов кнопки.
+     * Только ОДНОЙ из сторон достаточно: у Windows-кнопки тёмная нижняя/
+     * правая грань всегда, верхняя может быть светлее порога (а у JPEG-скринов
+     * и частично размыта). Линия должна быть ОГРАНИЧЕНОЙ (рамка кнопки
+     * 45..260 px) — длинные линии (границы панелей/полос) не считаются.
+     * Отсекает ложные «O»+«K»/«Cancel»/«Retry» в обычном тексте (например,
+     * «SAUNDERS & ASSOCIATES» в подвале окна: сплошных линий там нет вовсе).
+     */
+    static boolean isButtonFrame(int gx0, int gx1, int yTop, int yBot) {
+        int bx0 = Math.max(0, gx0 - 26);
+        int bx1 = Math.min(maskW - 1, gx1 + 26);
+        int need = ((bx1 - bx0 + 1) * 2) / 3;
+        if (need < 30) {
+            return false; // настоящая кнопка не бывает уже ~45 px
+        }
+        for (int ry = Math.max(0, yTop - 16); ry <= yTop; ry++) {
+            int len = boundedDarkRun(bx0, bx1, ry);
+            if (len >= need && len <= 260) {
+                return true;
+            }
+        }
+        for (int ry = yBot; ry <= Math.min(maskH - 1, yBot + 16); ry++) {
+            int len = boundedDarkRun(bx0, bx1, ry);
+            if (len >= need && len <= 260) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Длина непрерывного тёмного отрезка строки, проходящего через окно
+     * [x0..x1]: полная протяжённость отрезка (включая части за краями окна);
+     * 0 — отрезка нет.
+     */
+    static int boundedDarkRun(int x0, int x1, int ry) {
+        int s = -1;
+        for (int x = Math.max(0, x0); x <= x1; x++) {
+            if (darkLo[ry][x]) {
+                s = x;
+                break;
+            }
+        }
+        if (s < 0) {
+            return 0;
+        }
+        while (s > 0 && darkLo[ry][s - 1]) {
+            s--;
+        }
+        int e = s;
+        while (e + 1 < maskW && darkLo[ry][e + 1]) {
+            e++;
+        }
+        return e - s + 1;
+    }
+
+    /**
+     * Текст сообщения над рядом кнопок: блок строк снизу вверх (зазор между
+     * строками <= 12 px), каждая высотой 7..16 и шириной <= 460 px; строка
+     * OCR-ится по СВОЕМУ протяжению (не по всему окну поиска). null — блока
+     * нет (менее 5 узнанных символов).
+     */
+    static MessageInfo collectMessageBlock(int gx0, int gx1, int y, int hh) {
+        int wx0 = Math.max(0, gx0 - 170);
+        int wx1 = Math.min(maskW - 1, gx1 + 60);
+        // Вертикальные линии (рамки панелей окна и диалога) пересекают полосу
+        // насквозь — textLines не видит промежутков между строками и склеивает
+        // полосу в одну «строку». Строим маску полосы без колонок, тёмных на
+        // >= 80 % её строк; OCR строк ведётся по исходной маске darkLo (вертикали
+        // внутри строки текста отсекаются группировкой кластеров ниже).
+        int bt = Math.max(0, y - 84), bb = y - 6;
+        int bw = wx1 - wx0 + 1;
+        boolean[][] band = new boolean[bb - bt + 1][bw];
+        for (int ry = bt; ry <= bb; ry++) {
+            boolean[] src = darkLo[ry];
+            boolean[] dst = band[ry - bt];
+            for (int x = wx0; x <= wx1; x++) {
+                dst[x - wx0] = src[x];
+            }
+        }
+        for (int cx = 0; cx < bw; cx++) {
+            int cnt = 0;
+            for (int r = 0; r < band.length; r++) {
+                if (band[r][cx]) {
+                    cnt++;
+                }
+            }
+            if (cnt >= (band.length * 4) / 5) {
+                for (int r = 0; r < band.length; r++) {
+                    band[r][cx] = false;
+                }
+            }
+        }
+        List rows = textLines(band, 0, 0, bw - 1, band.length - 1, 2);
+        List lines = new ArrayList(); // String — сверху вниз
+        int chainTop = y - 6;         // верх последней принятой строки
+        boolean started = false;      // первая подходящая строка — без зазора
+        int minX = Integer.MAX_VALUE, maxX = -1, minY = Integer.MAX_VALUE, maxY = -1;
+        for (int ri = rows.size() - 1; ri >= 0; ri--) {
+            int[] ln = (int[]) rows.get(ri);
+            final int top = ln[0] + bt, bot = ln[1] + bt; // в абсолютные координаты
+            if (started && chainTop - bot - 1 > 12) {
+                break; // разрыв блока (заголовок диалога и пр.)
+            }
+            int mh = bot - top + 1;
+            if (mh < 7 || mh > 16) {
+                continue; // не текст сообщения (рамки и пр.) — цепь не рвём
+            }
+            List mgl = clustersSingle(band, 0, bw - 1, ln[0], ln[1]);
+            if (mgl.isEmpty()) {
+                continue;
+            }
+            // Группа кластеров, пересекающая кнопки: за диалогом может быть
+            // посторонний фон (рамка диалога, таблица) — её колонки отделены
+            // от текста сообщения зазором >= 20 px и не должны попасть в OCR.
+            int gi0 = -1, gi1 = -1, gs = 0, bestW = -1, bg0 = -1, bg1 = -1;
+            for (int ci = 1; ci <= mgl.size(); ci++) {
+                boolean cut = ci == mgl.size()
+                        || ((int[]) mgl.get(ci))[0] - ((int[]) mgl.get(ci - 1))[1] - 1 >= 20;
+                if (!cut) {
+                    continue;
+                }
+                int f = ((int[]) mgl.get(gs))[0];
+                int l = ((int[]) mgl.get(ci - 1))[1];
+                int w = l - f + 1;
+                if (f <= gx1 - wx0 && l >= gx0 - wx0) {
+                    gi0 = gs;
+                    gi1 = ci - 1;
+                    break;
+                }
+                if (w > bestW && f <= gx1 + 20 - wx0 && l >= gx0 - 140 - wx0) {
+                    // запасная группа — только ВОЗЛЕ кнопок (строка текста
+                    // сообщения может не доходить до кнопки); фон подальше
+                    // (таблицы, рамки) не брать
+                    bestW = w;
+                    bg0 = gs;
+                    bg1 = ci - 1;
+                }
+                gs = ci;
+            }
+            if (gi0 < 0) {
+                if (bg0 < 0 || bestW > 460) {
+                    continue; // строки, относящейся к кнопке, нет
+                }
+                gi0 = bg0;
+                gi1 = bg1;
+            }
+            int[] first = (int[]) mgl.get(gi0);
+            int[] last = (int[]) mgl.get(gi1);
+            if (last[1] - first[0] + 1 > 460) {
+                continue;
+            }
+            lines.add(0, recognizeUI(band, first[0], ln[0], last[1], ln[1], true));
+            if (first[0] + wx0 < minX) {
+                minX = first[0] + wx0;
+            }
+            if (last[1] + wx0 > maxX) {
+                maxX = last[1] + wx0;
+            }
+            if (top < minY) {
+                minY = top;
+            }
+            if (bot > maxY) {
+                maxY = bot;
+            }
+            chainTop = top;
+            started = true;
+        }
+        if (lines.isEmpty()) {
+            return null;
+        }
+        StringBuffer sb = new StringBuffer();
+        for (int i = 0; i < lines.size(); i++) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append((String) lines.get(i));
+        }
+        String txt = sb.toString().trim();
+        int known = 0, letters = 0;
+        for (int i = 0; i < txt.length(); i++) {
+            char ch = txt.charAt(i);
+            if (ch != '?') {
+                known++;
+            }
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+                letters++;
+            }
+        }
+        if (known < 5 || letters < 3) {
+            return null;
+        }
+        MessageInfo mi = new MessageInfo();
+        mi.text = txt;
+        mi.x = minX - 4;
+        mi.y = minY - 3;
+        mi.w = maxX - minX + 9;
+        mi.h = maxY - minY + 6;
+        return mi;
+    }
+
+    /**
+     * Дедупликация сообщений: та же кнопка находится при разных высотах
+     * строки (y..y+hh со сдвигом на 1-2 px) и через РАЗНЫЕ якоря одного
+     * диалога (Retry и Cancel дают разные рамки текста) — пересекающиеся
+     * более чем наполовину меньшей площади рамки считаются одним диалогом.
+     */
+    static List dedupMessages(List msgs) {
+        List out = new ArrayList();
+        for (int i = 0; i < msgs.size(); i++) {
+            ScreenMessage m = (ScreenMessage) msgs.get(i);
+            boolean dup = false;
+            for (int j = 0; j < out.size() && !dup; j++) {
+                ScreenMessage o = (ScreenMessage) out.get(j);
+                int ox = Math.min(m.x + m.w, o.x + o.w) - Math.max(m.x, o.x);
+                int oy = Math.min(m.y + m.h, o.y + o.h) - Math.max(m.y, o.y);
+                if (ox > 0 && oy > 0) {
+                    long inter = (long) ox * oy;
+                    long areaM = (long) m.w * m.h, areaO = (long) o.w * o.h;
+                    long minArea = Math.min(areaM, areaO);
+                    if (inter * 2 >= minArea) {
+                        dup = true;
+                    }
+                }
+            }
+            if (!dup) {
+                out.add(m);
+            }
+        }
+        return out;
+    }
+
+    /** Камера сообщения: диалог висит над окном своей камеры — берём камеру
+     *  с ближайшим по вертикали индикатором. chambers пуст/null -> 0. */
+    static void assignChamber(ScreenMessage sm, List chambers) {
+        if (chambers == null || chambers.isEmpty()) {
+            sm.chamber = 0;
+            return;
+        }
+        int best = 0, bestDist = Integer.MAX_VALUE;
+        for (int i = 0; i < chambers.size(); i++) {
+            ChamberInfo ci = (ChamberInfo) chambers.get(i);
+            int dist = Math.abs((sm.y + sm.h / 2) - ci.indY);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = ci.chamber;
+            }
+        }
+        sm.chamber = best;
+    }
+
+    /**
+     * Вхождение pattern в text, где '?' в text — любой ОДИН символ
+     * (нераспознанный глиф OCR; у части букв шаблонов нет — «p», «y», «U»).
+     * Регистр не важен.
+     */
+    static boolean wildcardContains(String text, String pattern) {
+        if (text == null || pattern == null) {
+            return false;
+        }
+        String t = text.toLowerCase(java.util.Locale.ENGLISH);
+        String p = pattern.toLowerCase(java.util.Locale.ENGLISH);
+        if (p.length() > t.length()) {
+            return false;
+        }
+        for (int i = 0; i + p.length() <= t.length(); i++) {
+            boolean ok = true;
+            for (int j = 0; j < p.length(); j++) {
+                char tc = t.charAt(i + j);
+                if (tc != '?' && tc != p.charAt(j)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Классификация сообщения на экране W2200 по тексту (регистр не важен,
+     * '?' — любой символ):
+     *   - «Unable to reach temperature» (диалог «Chamber Timeout», кнопки
+     *     Retry/Cancel — камера не выходит на температуру) -> SEV_ERROR;
+     *   - «Run stopped by operator» (тест остановлен оператором) ->
+     *     SEV_OPERATOR_STOP;
+     *   - остальные («Run Finished …» и пр.) -> SEV_INFO.
+     */
+    static int classifySeverity(String text) {
+        if (text == null) {
+            return SEV_INFO;
+        }
+        if (wildcardContains(text, "able to reach")) {
+            return SEV_ERROR;
+        }
+        if (wildcardContains(text, "stopped by operator")
+                || wildcardContains(text, "ed by operator")
+                || wildcardContains(text, "perator")) {
+            return SEV_OPERATOR_STOP;
+        }
+        return SEV_INFO;
     }
 
     /**
@@ -1313,23 +1815,31 @@ public class W2200ScreenAnalyzer {
                 g.setColor(java.awt.Color.WHITE);
                 g.drawString(label, lx + 2, ly);
             }
-            // рамка сообщения на экране (если найдено)
-            if (res != null && res.msgW > 0) {
-                g.setColor(new java.awt.Color(0xCC0000));
-                g.setStroke(new java.awt.BasicStroke(3f));
-                g.drawRect(res.msgX, res.msgY, res.msgW, res.msgH);
-                String label = "СООБЩЕНИЕ: " + res.message;
-                int lx = res.msgX;
-                int ly = res.msgY - 8;
-                if (ly < 20) {
-                    ly = res.msgY + res.msgH + 18;
+            // рамки сообщений на экране (если найдены)
+            if (res != null && res.messages != null && !res.messages.isEmpty()) {
+                for (int i = 0; i < res.messages.size(); i++) {
+                    ScreenMessage sm = (ScreenMessage) res.messages.get(i);
+                    if (sm.w <= 0) {
+                        continue;
+                    }
+                    g.setColor(new java.awt.Color(0xCC0000));
+                    g.setStroke(new java.awt.BasicStroke(3f));
+                    g.drawRect(sm.x, sm.y, sm.w, sm.h);
+                    String label = "СООБЩЕНИЕ"
+                            + (sm.chamber > 0 ? " (камера " + sm.chamber + ")" : "")
+                            + (sm.severity == SEV_ERROR ? " [ОШИБКА]" : "") + ": " + sm.text;
+                    int lx = sm.x;
+                    int ly = sm.y - 8;
+                    if (ly < 20) {
+                        ly = sm.y + sm.h + 18;
+                    }
+                    g.setFont(new java.awt.Font("Arial", java.awt.Font.BOLD, 16));
+                    int tw = g.getFontMetrics().stringWidth(label) + 8;
+                    g.setColor(new java.awt.Color(120, 0, 0, 200));
+                    g.fillRect(lx - 2, ly - 18, tw, 24);
+                    g.setColor(java.awt.Color.WHITE);
+                    g.drawString(label, lx + 2, ly);
                 }
-                g.setFont(new java.awt.Font("Arial", java.awt.Font.BOLD, 16));
-                int tw = g.getFontMetrics().stringWidth(label) + 8;
-                g.setColor(new java.awt.Color(120, 0, 0, 200));
-                g.fillRect(lx - 2, ly - 18, tw, 24);
-                g.setColor(java.awt.Color.WHITE);
-                g.drawString(label, lx + 2, ly);
             }
             // рамка имени файла в заголовке (если найдено)
             if (res != null && res.fileW > 0 && res.dataFile != null) {

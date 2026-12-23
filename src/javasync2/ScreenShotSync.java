@@ -83,6 +83,10 @@ public class ScreenShotSync extends Sync {
     private static volatile String lastShotNote = "";
     /** Текст последнего ОТПРАВЛЕННОГО сообщения экрана: повтор не шлём, пока текст не изменится. */
     private static volatile String lastMessageSent = null;
+    /** Последние ОТПРАВЛЕННЫЕ сообщения ПО КАМЕРАМ (ключ Integer камеры ->
+     *  текст): то же сообщение камеры не повторяется, пока висит на экране;
+     *  исчезло — ключ забывается, появилось снова — отправится заново. */
+    private static final HashMap LAST_MSG_TEXT = new HashMap();
 
     /**
      * Снимок экрана не удался (AWTError / headless). Текст расшифровки
@@ -318,31 +322,54 @@ public class ScreenShotSync extends Sync {
             }
         }
 
-        // 5) сообщение на экране W2200 -> предупреждение на сервер
-        //    (ErrorLog_Servlet -> ящик app_warning + ПОЧТА со статусом warning).
-        //    В письме: серийный номер установки + ТЕКСТ сообщения +
+        // 5) СООБЩЕНИЯ на экране W2200 (модальные диалоги) -> чат/журнал
+        //    (ErrorLog_Servlet -> ящик warning/error + ПОЧТА). В письме:
+        //    серийный номер установки + КАМЕРА + ТЕКСТ сообщения +
         //    дата/время + имя файла данных (+.MDB, из заголовка окна).
-        //    Троттлинг: одно и то же сообщение не повторяется, пока висит
-        //    на экране; исчезло и появилось снова — отправится заново.
-        if (res.message != null && res.message.trim().length() >= 3) {
-            String text = res.message.trim();
-            if (!text.equals(lastMessageSent)) {
-                lastMessageSent = text;
-                String filePart = (res.dataFile != null && res.dataFile.length() > 0)
-                        ? res.dataFile + ".MDB" : "файл не распознан";
-                String msg = "Установка №" + (serial.length() > 0 ? serial : "?")
-                        + " (warning): сообщение на экране W2200: \"" + text
-                        + "\", файл " + filePart + ", " + fmt.format(new Date(now));
-                try {
-                    new utyl().SendError(msg);
-                } catch (Throwable ex) {
-                    System.err.println("[ScreenShotSync] message send failed: " + ex);
-                }
-                web.WebServer.STATUS.log("WARN", "Сообщение на экране W2200: " + text
-                        + " (файл " + filePart + ")", "W2200 screen message: " + text);
+        //    Уровни: «Unable to reach temperature» (диалог «Chamber Timeout»,
+        //    кнопки Retry/Cancel — камера не выходит на температуру) ->
+        //    (error); «Run stopped by operator» (тест остановлен оператором)
+        //    и прочие («Run Finished …» — тест завершён) -> (warning).
+        //    Троттлинг: одно и то же сообщение камеры не повторяется, пока
+        //    висит на экране; исчезло и появилось снова — отправится заново.
+        java.util.HashSet seenChambers = new java.util.HashSet();
+        for (int i = 0; i < res.messages.size(); i++) {
+            W2200ScreenAnalyzer.ScreenMessage sm
+                    = (W2200ScreenAnalyzer.ScreenMessage) res.messages.get(i);
+            if (sm.text == null || sm.text.trim().length() < 3) {
+                continue;
             }
-        } else {
-            lastMessageSent = null;
+            String text = sm.text.trim();
+            Integer key = Integer.valueOf(sm.chamber);
+            seenChambers.add(key);
+            if (text.equals(LAST_MSG_TEXT.get(key))) {
+                continue; // уже отправляли: то же сообщение висит на экране
+            }
+            LAST_MSG_TEXT.put(key, text);
+            boolean isErr = sm.severity == W2200ScreenAnalyzer.SEV_ERROR;
+            String filePart = (res.dataFile != null && res.dataFile.length() > 0)
+                    ? res.dataFile + ".MDB" : "файл не распознан";
+            String marker = isErr ? "(error)" : "(warning)";
+            String where = sm.chamber > 0 ? " (камера " + sm.chamber + ")" : "";
+            String msg = "Установка №" + (serial.length() > 0 ? serial : "?")
+                    + " " + marker + ": сообщение на экране W2200" + where
+                    + ": \"" + text + "\", файл " + filePart + ", " + fmt.format(new Date(now));
+            try {
+                new utyl().SendError(msg);
+            } catch (Throwable ex) {
+                System.err.println("[ScreenShotSync] message send failed: " + ex);
+            }
+            web.WebServer.STATUS.log(isErr ? "ERROR" : "WARN",
+                    "Сообщение на экране W2200" + where + ": " + text
+                    + " (файл " + filePart + ")", "W2200 screen message" + where + ": " + text);
+            lastMessageSent = text;
+        }
+        // сообщения исчезли с экрана — забываем; появятся снова — отправятся
+        java.util.Iterator seenIter = LAST_MSG_TEXT.keySet().iterator();
+        while (seenIter.hasNext()) {
+            if (!seenChambers.contains(seenIter.next())) {
+                seenIter.remove();
+            }
         }
 
         // 6) локальный журнал кратко
