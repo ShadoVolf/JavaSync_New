@@ -35,7 +35,10 @@ import java.util.Timer;
  *      WARNING «Проблема с установкой температуры в камере»; если
  *      дольше ErrorTime (опция, мин) — ERROR «Камера не выходит на
  *      заданную температуру». Сообщения уходят через ErrorLog_Servlet
- *      (на сервере попадают в ящик warning/error и видны в дашборде).
+ *      (на сервере попадают в ящик warning/error и видны в дашборде)
+ *      ОДИН РАЗ на эпизод отклонения: повтор — только после возврата
+ *      температуры в допуск; сообщение экрана и ошибка снимка — тоже
+ *      один раз при появлении, до изменения (см. doCycle).
  *
  * Java 1.6.
  */
@@ -52,19 +55,9 @@ public class ScreenShotSync extends Sync {
     private static volatile long lastStatusSentMs = 0;
     /** Время последней успешной отправки скриншота (мс; 0 — ещё не было). */
     private static volatile long lastShotSentMs = 0;
-    /** Время последнего warning по камере (мс; ключ — Integer камера). */
-    private static final HashMap LAST_WARN_MS = new HashMap();
-    /** Время последнего error по камере (мс). */
-    private static final HashMap LAST_ERR_MS = new HashMap();
 
-    /** Не отправлять повторный warning по одной камере чаще, чем раз в N минут. */
-    private static final long WARN_REPEAT_MS = 30L * 60L * 1000L;
-    private static final long ERR_REPEAT_MS = 30L * 60L * 1000L;
-
-    /** Время последнего отчёта «снимок не удался» на сервер (0 — ещё не было). */
+    /** Отчёт «снимок не удался» отправлен (эпизод активен; 0 — сброшен). */
     private static volatile long lastCaptureReportMs = 0;
-    /** Повтор отчёта «снимок не удался» не чаще, чем раз в час. */
-    private static final long CAPTURE_REPORT_REPEAT_MS = 60L * 60L * 1000L;
 
     // ===== Данные последнего цикла для web-страницы «Состояние W2200» =====
     // Публикация volatile-ссылками: цикл пишет в потоке Timer, web-страница
@@ -87,19 +80,19 @@ public class ScreenShotSync extends Sync {
     /**
      * Снимок экрана не удался (AWTError / headless). Текст расшифровки
      * подготавливает W2200ScreenAnalyzer (awtSelfTestReport): что случилось
-     * и как чинить станцию. Лог — каждый цикл (троттлит STATUS), на сервер —
-     * не чаще раза в час, чтобы не заспамить ErrorLog.
+     * и как чинить станцию. Лог — каждый цикл (троттлит STATUS), на сервер
+     * (чат) — ОДИН РАЗ при появлении проблемы: пока снимки не получаются,
+     * повтор не отправляется; успешный снимок сбрасывает эпизод.
      */
-    private void reportCaptureProblemThrottled() {
+    private void reportCaptureProblem() {
         String problem = W2200ScreenAnalyzer.awtSelfTestReport();
         if (problem == null || problem.trim().length() == 0) {
             problem = "Снимок экрана не удался (причина неизвестна — см. журнал клиента).";
         }
         web.WebServer.STATUS.logThrottled("shot-capture-failed", "ERROR",
                 "Снимок экрана W2200 не удался: " + problem);
-        long now = System.currentTimeMillis();
-        if (now - lastCaptureReportMs >= CAPTURE_REPORT_REPEAT_MS) {
-            lastCaptureReportMs = now;
+        if (lastCaptureReportMs == 0) {
+            lastCaptureReportMs = System.currentTimeMillis();
             try {
                 new utyl().SendError("Цикл скриншотов W2200: снимок экрана не удался. " + problem);
             } catch (Throwable ignore) {
@@ -153,9 +146,12 @@ public class ScreenShotSync extends Sync {
             // сам снимок не удался (AWTError и т.п.): расшифровка — в
             // W2200ScreenAnalyzer.awtSelfTestReport(). Сообщаем на сервер
             // не чаще раза в час, чтобы не заспамить ErrorLog
-            reportCaptureProblemThrottled();
+            reportCaptureProblem();
             return;
         }
+        // снимок получен — эпизод «снимок не удался» закончен, при
+        // следующем сбое отчёт уйдёт заново (1 раз на эпизод)
+        lastCaptureReportMs = 0;
         W2200ScreenAnalyzer.ScreenResult res = W2200ScreenAnalyzer.analyze(screen);
         if (res.chambers.size() > W2200ScreenAnalyzer.MAX_CHAMBERS) {
             // анализатор ограничил список камер (физически их не больше 2);
@@ -218,26 +214,39 @@ public class ScreenShotSync extends Sync {
                     if (heldMin >= errMin) {
                         alarm = "ERROR";
                         anyError = true;
-                        String msg = "Ошибка выхода камеры " + ci.chamber
-                                + " на температуру: |Set(" + ci.setTemp + ") - Actual("
-                                + ci.actualTemp + ")| = " + Math.round(diff * 10) / 10.0
-                                + " °C > " + dt + " °C уже " + heldMin + " мин "
-                                + "(порог " + errMin + " мин)";
-                        sendOnce(key, LAST_ERR_MS, ERR_REPEAT_MS, msg, true);
+                        // ОДИН РАЗ на эпизод: пока отклонение держится —
+                        // не повторяем (повторы каждые N минут спамят
+                        // чат); повтор будет после возврата в допуск
+                        if (!st.errSent) {
+                            st.errSent = true;
+                            String msg = "Ошибка выхода камеры " + ci.chamber
+                                    + " на температуру: |Set(" + ci.setTemp + ") - Actual("
+                                    + ci.actualTemp + ")| = " + Math.round(diff * 10) / 10.0
+                                    + " °C > " + dt + " °C уже " + heldMin + " мин "
+                                    + "(порог " + errMin + " мин)";
+                            sendChat(msg, true);
+                        }
                     } else if (heldMin >= deltaMin) {
                         alarm = "WARNING";
                         anyWarning = true;
-                        String msg = "Внимание (warning): проблема с установкой температуры в камере "
-                                + ci.chamber + ": |Set(" + ci.setTemp + ") - Actual("
-                                + ci.actualTemp + ")| = " + Math.round(diff * 10) / 10.0
-                                + " °C > " + dt + " °C уже " + heldMin + " мин "
-                                + "(порог " + deltaMin + " мин)";
-                        sendOnce(key, LAST_WARN_MS, WARN_REPEAT_MS, msg, false);
+                        if (!st.warnSent) {
+                            st.warnSent = true;
+                            String msg = "Внимание (warning): проблема с установкой температуры в камере "
+                                    + ci.chamber + ": |Set(" + ci.setTemp + ") - Actual("
+                                    + ci.actualTemp + ")| = " + Math.round(diff * 10) / 10.0
+                                    + " °C > " + dt + " °C уже " + heldMin + " мин "
+                                    + "(порог " + deltaMin + " мин)";
+                            sendChat(msg, false);
+                        }
                     }
                 } else {
-                    // температура вышла в допуск — сброс счётчика, снимаем alarm
+                    // температура вышла в допуск — сброс счётчика и флагов
+                    // отправки (следующее отклонение — новое сообщение),
+                    // снимаем alarm
                     if (st.sinceMs != 0) {
                         st.sinceMs = 0;
+                        st.warnSent = false;
+                        st.errSent = false;
                         web.WebServer.STATUS.log("INFO", "Камера " + ci.chamber
                                 + ": температура вернулась в допуск (|Set-Actual| = "
                                 + Math.round(diff * 10) / 10.0 + " °C)",
@@ -245,10 +254,14 @@ public class ScreenShotSync extends Sync {
                     }
                 }
             } else if (!ci.running) {
-                // камера остановлена — контроль температур не ведём
+                // камера остановлена — контроль температур не ведём;
+                // флаги сбрасываем: следующее отклонение после запуска —
+                // новое сообщение
                 DeviationState st = (DeviationState) DEVIATION_STATE.get(Integer.valueOf(ci.chamber));
                 if (st != null) {
                     st.sinceMs = 0;
+                    st.warnSent = false;
+                    st.errSent = false;
                 }
             }
             // строка статуса камеры для сервера
@@ -323,8 +336,11 @@ public class ScreenShotSync extends Sync {
         //    В письме: серийный номер установки + ТЕКСТ сообщения +
         //    дата/время + имя файла установки (+.MDB, из заголовка окна —
         //    левый верхний угол, рядом с иконкой; у двух камер файлы свои).
-        //    Троттлинг: одно и то же сообщение не повторяется, пока висит
-        //    на экране; исчезло и появилось снова — отправится заново.
+        //    Троттлинг: ОДИН РАЗ при появлении текста, дальше игнорируем
+        //    ДО ИЗМЕНЕНИЯ текста — то же сообщение (например «Unable to
+        //    reach temperature.» после Retry) повторно не отправляется,
+        //    пока не появится ДРУГОЙ текст (даты/времени в тексте хватает,
+        //    чтобы новые события отличались).
         if (res.message != null && res.message.trim().length() >= 3) {
             String text = res.message.trim();
             if (!text.equals(lastMessageSent)) {
@@ -341,8 +357,6 @@ public class ScreenShotSync extends Sync {
                 web.WebServer.STATUS.log("WARN", "Сообщение на экране W2200: " + text
                         + " (файл установки " + filePart + ")", "W2200 screen message: " + text);
             }
-        } else {
-            lastMessageSent = null;
         }
 
         // 6) локальный журнал кратко
@@ -410,17 +424,13 @@ public class ScreenShotSync extends Sync {
     }
 
     /**
-     * Отправляет сообщение на сервер не чаще повтора. Error уходит через
-     * SendError (ErrorLog), warning — тоже через SendError, но с «warning»
-     * в тексте (MailBoxes на сервере классифицирует по тексту).
+     * Отправляет сообщение в чат (utyl.SendError -> ErrorLog на сервере;
+     * warning — тоже через SendError с «warning»/«(warning)» в тексте —
+     * MailBoxes на сервере классифицирует по тексту). Вызывается ОДИН
+     * РАЗ при появлении события — троттлинг по времени убран: повторы
+     * одного и того же состояния спамят чат.
      */
-    private void sendOnce(Integer camera, HashMap lastMap, long repeatMs, String msg, boolean error) {
-        Long last = (Long) lastMap.get(camera);
-        long now = System.currentTimeMillis();
-        if (last != null && now - last.longValue() < repeatMs) {
-            return; // уже отправляли недавно
-        }
-        lastMap.put(camera, Long.valueOf(now));
+    private void sendChat(String msg, boolean error) {
         try {
             new utyl().SendError(msg);
         } catch (Throwable ex) {
@@ -451,7 +461,11 @@ public class ScreenShotSync extends Sync {
         return "";
     }
 
-    /** Текст последнего отправленного сообщения экрана (null — сообщения нет). */
+    /**
+     * Текст последнего отправленного в чат сообщения экрана (null — ещё не
+     * отправляли). Сброса при исчезновении диалога НЕТ: то же сообщение
+     * повторно не отправляется ДО ИЗМЕНЕНИЯ текста.
+     */
     public static String lastMessageSent() {
         return lastMessageSent;
     }
@@ -469,6 +483,10 @@ public class ScreenShotSync extends Sync {
     private static class DeviationState {
         /** Момент, с которого |Set-Actual| > dt (0 — отклонения нет). */
         long sinceMs = 0;
+        /** Отправлено ли предупреждение в ТЕКУЩЕМ эпизоде отклонения. */
+        boolean warnSent = false;
+        /** Отправлена ли ошибка в ТЕКУЩЕМ эпизоде отклонения. */
+        boolean errSent = false;
     }
 
     /** Время последней успешной отправки статуса (для web-страницы клиента). */

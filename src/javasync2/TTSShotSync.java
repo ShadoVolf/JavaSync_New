@@ -24,15 +24,23 @@ import java.util.List;
  *   - скриншот: FileName вида TTS100_<Serial>_<ГГГГММДД_ЧЧММСС>.png,
  *     Device=TTS100.
  *
- * ЧАТ И ЛОГ: сообщение камеры уходит в чат (utyl.SendError -> ErrorLog ->
- * ящик warning/error и письмо/чат на сервере) при СМЕНЕ ФАЗЫ: текст
- * сообщения нормализуется (цифры -> «N», чтобы отсчит «Soak time left:
- * 214 → 213» не считался сменой), и при изменении нормализованного текста
- * или состояния камера присылает новую фазу. Уровень: «(error)» для ERROR,
- * «(warning)» для прочих фаз (как у сообщений W2200 — MailBoxes на сервере
- * классифицирует по тексту). Ошибка, висящая в состоянии ERROR, повторяется
- * не чаще раза в 30 минут. В локальный журнал фаза пишется всегда (INFO/
- * WARN), каждый цикл — краткая строка logVerbose.
+ * ЧАТ И ЛОГ (троттлинг: всё — ОДИН РАЗ при появлении, повторы — спам):
+ *   - ЛОКАЛЬНЫЙ журнал программы (web-страница /log): каждая смена фазы
+ *     любой камеры, включая рабочие «Soaking», «Measuring Parameters» —
+ *     стандартный режим работы: лог — да, чат — нет;
+ *   - ЧАТ (utyl.SendError -> ErrorLog -> ящик warning/error и письмо/чат
+ *     на сервере) — только завершение теста и ошибки:
+ *       * RUN — в чат НЕ пишем вовсе;
+ *       * IDLE («Test complete», «Idle») — один раз при появлении текста
+ *         («и то и то один раз»), пока установка стоит — игнорируем;
+ *         уход в RUN/ERROR завершает фазу, возврат в IDLE уйдёт заново;
+ *       * ERROR — один раз при входе в ошибку, до ИЗМЕНЕНИЯ СОСТОЯНИЯ
+ *         (смена текста внутри ERROR не повторяется);
+ *       * UNKNOWN (мигание распознавания) — не пишем и фазу не
+ *         сбрасываем, чтобы IDLE<->UNKNOWN не спамило чат.
+ *     Текст фазы нормализуется (цифры -> «N») для ключа. Уровень:
+ *     «(error)» для ERROR, «(warning)» для IDLE (MailBoxes на сервере
+ *     классифицирует по тексту, как у сообщений W2200).
  *
  * Данные последнего цикла хранятся в volatile static-полях — их читает
  * web-страница клиента «Состояние TTS-100» (/tts100).
@@ -40,9 +48,6 @@ import java.util.List;
  * Java 1.6.
  */
 public class TTSShotSync {
-
-    /** Повтор сообщения о висящей ошибке — не чаще раза в 30 минут. */
-    private static final long ERR_REPEAT_MS = 30L * 60L * 1000L;
 
     // ===== Данные последнего цикла для web-страницы «Состояние TTS-100» =====
     /** Снимок состояний камер: список HashMap (Camera/State/StateRu/Message/
@@ -64,10 +69,19 @@ public class TTSShotSync {
     private static volatile long lastShotSentMs = 0;
 
     // ===== Состояние для чата/лога (нормализованные фазы по камерам) =====
-    /** Последняя отправленная фаза: Integer камера -> String ключ фазы. */
+    /** Последняя записанная в журнал фаза: Integer камера -> String ключ фазы. */
     private static final HashMap LAST_PHASE = new HashMap();
-    /** Последняя отправка ошибки по камере (мс). */
-    private static final HashMap LAST_ERR_MS = new HashMap();
+    /**
+     * Последний отправленный в ЧАТ ключ фазы: Integer камера -> String.
+     * RUN — «фаза работы»: чат молчит, а возврат в IDLE/ERROR уйдёт заново;
+     * «ERROR» — висящая ошибка (повтор не отправляется до смены состояния);
+     * «IDLE|<текст>» — завершение теста с этим текстом (повтор того же
+     * текста не отправляется, новый текст — одно новое сообщение).
+     */
+    private static final HashMap CHAT_KEY = new HashMap();
+    /** Ключи фаз чата. */
+    private static final String PHASE_RUN = "RUN";
+    private static final String PHASE_ERROR = "ERROR";
 
     private TTSShotSync() {
     }
@@ -81,24 +95,28 @@ public class TTSShotSync {
         long now = System.currentTimeMillis();
         SimpleDateFormat fmt = new SimpleDateFormat("dd.MM.yy HH:mm:ss");
 
-        // 1) чат и лог: смена фазы по каждой камере
+        // 1) чат и лог по камерам
         for (int i = 0; i < res.cameras.size(); i++) {
             TTSScreenAnalyzer.CameraInfo ci =
                     (TTSScreenAnalyzer.CameraInfo) res.cameras.get(i);
             Integer cam = Integer.valueOf(ci.camera);
             String norm = normalize(ci.message);
+            boolean isErr = TTSScreenAnalyzer.STATE_ERROR.equals(ci.state);
+
+            // ЛОГ: любая смена фазы (в т.ч. рабочие Soaking/Measuring —
+            // стандартный режим работы пишется только в журнал программы)
             String phase = ci.state + "|" + norm;
             String prev = (String) LAST_PHASE.get(cam);
-            boolean isErr = TTSScreenAnalyzer.STATE_ERROR.equals(ci.state);
-            Long lastErr = (Long) LAST_ERR_MS.get(cam);
-            boolean errRepeat = isErr && lastErr != null
-                    && now - lastErr.longValue() >= ERR_REPEAT_MS;
-            if (prev == null || !prev.equals(phase) || errRepeat) {
+            if (prev == null || !prev.equals(phase)) {
                 LAST_PHASE.put(cam, phase);
+                logPhase(ci, norm);
+            }
+
+            // ЧАТ: только завершение теста (IDLE) и ошибки (ERROR), один
+            // раз при появлении — RUN/UNKNOWN только в журнал
+            // (см. chatSendDecision)
+            if (chatSendDecision(cam, ci.state, norm)) {
                 sendPhaseToChat(ci, norm, serial, now, fmt, isErr);
-                if (isErr) {
-                    LAST_ERR_MS.put(cam, Long.valueOf(now));
-                }
             }
         }
 
@@ -239,11 +257,72 @@ public class TTSShotSync {
     }
 
     /**
-     * Сообщение о фазе камеры в чат (utyl.SendError -> ErrorLog_Servlet ->
-     * ящик warning/error и письмо/чат на сервере) и в локальный журнал.
-     * Маркер в тексте: «(error)» для ошибок, «(warning)» для прочих фаз —
-     * MailBoxes на сервере классифицирует письмо по тексту, как у сообщений
-     * W2200.
+     * Решение об отправке фазы камеры в ЧАТ (обновляет CHAT_KEY камеры):
+     * только завершение теста и ошибки, ОДИН РАЗ при появлении — пока
+     * установка стоит/ошибка висит, повторы будут спамом.
+     *   - RUN («Soaking», «Measuring Parameters») — стандартный режим
+     *     работы: в чат НЕ пишем вообще, только журнал; при этом фаза
+     *     IDLE/ERROR закончена — возврат в них уйдёт в чат заново;
+     *   - IDLE («Test complete», «Idle») — один раз при появлении текста
+     *     («и то и то один раз»), дальше игнорируем;
+     *   - ERROR — один раз при входе в ошибку, ДО ИЗМЕНЕНИЯ СОСТОЯНИЯ:
+     *     смена текста внутри ERROR не повторяется;
+     *   - UNKNOWN (мигание распознавания) — не пишем и фазу НЕ сбрасываем,
+     *     чтобы мигание IDLE&lt;-&gt;UNKNOWN не спамило чат.
+     */
+    static boolean chatSendDecision(Integer cam, String state, String norm) {
+        if (TTSScreenAnalyzer.STATE_RUN.equals(state)) {
+            // фаза работы: чат молчит, ключ сбрасываем — следующее
+            // завершение теста/ошибка уйдут в чат заново
+            CHAT_KEY.put(cam, PHASE_RUN);
+            return false;
+        }
+        if (TTSScreenAnalyzer.STATE_UNKNOWN.equals(state)) {
+            return false; // ключ не трогаем
+        }
+        boolean isErr = TTSScreenAnalyzer.STATE_ERROR.equals(state);
+        String key = isErr ? PHASE_ERROR : TTSScreenAnalyzer.STATE_IDLE + "|" + norm;
+        if (key.equals(CHAT_KEY.get(cam))) {
+            return false; // уже отправляли — стоит/висит, игнорируем
+        }
+        CHAT_KEY.put(cam, key);
+        return true;
+    }
+
+    /** Сброс состояния чата/лога по камерам (самопроверка троттлинга). */
+    static void resetChatState() {
+        CHAT_KEY.clear();
+        LAST_PHASE.clear();
+    }
+
+    /**
+     * Фаза камеры в ЛОКАЛЬНЫЙ журнал программы (web-страница /log; НЕ в
+     * чат). Пишется при каждой смене фазы — в том числе рабочие фазы
+     * «Soaking»/«Measuring Parameters» (стандартный режим работы: лог —
+     * да, чат — нет).
+     */
+    private static void logPhase(TTSScreenAnalyzer.CameraInfo ci, String norm) {
+        String msgText = ci.message == null || ci.message.length() == 0
+                ? "(не распознано)" : ci.message;
+        boolean isErr = TTSScreenAnalyzer.STATE_ERROR.equals(ci.state);
+        if (isErr) {
+            web.WebServer.STATUS.log("ERROR", "TTS-100 камера " + ci.camera
+                    + ": " + msgText, "TTS-100 camera " + ci.camera + " error: " + msgText);
+        } else {
+            web.WebServer.STATUS.log("INFO", "TTS-100 камера " + ci.camera + ": "
+                    + TTSScreenAnalyzer.CameraInfo.stateRu(ci.state)
+                    + " — " + msgText,
+                    "TTS-100 camera " + ci.camera + " phase: " + msgText);
+        }
+    }
+
+    /**
+     * Сообщение о фазе камеры в ЧАТ (utyl.SendError -> ErrorLog_Servlet ->
+     * ящик warning/error и письмо/чат на сервере). Вызывается ОДИН РАЗ при
+     * появлении фазы (см. CHAT_KEY): только IDLE (завершение теста) и
+     * ERROR (ошибка). Маркер в тексте: «(error)» для ошибок, «(warning)»
+     * для прочих — MailBoxes на сервере классифицирует письмо по тексту,
+     * как у сообщений W2200.
      */
     private static void sendPhaseToChat(TTSScreenAnalyzer.CameraInfo ci,
                                         String norm, String serial, long now,
@@ -260,15 +339,6 @@ public class TTSShotSync {
             new utyl().SendError(chat);
         } catch (Throwable ex) {
             System.err.println("[TTSShotSync] chat send failed: " + ex);
-        }
-        if (isErr) {
-            web.WebServer.STATUS.log("ERROR", "TTS-100 камера " + ci.camera
-                    + ": " + msgText, "TTS-100 camera " + ci.camera + " error: " + msgText);
-        } else {
-            web.WebServer.STATUS.log("INFO", "TTS-100 камера " + ci.camera + ": "
-                    + TTSScreenAnalyzer.CameraInfo.stateRu(ci.state)
-                    + " — " + msgText,
-                    "TTS-100 camera " + ci.camera + " phase: " + msgText);
         }
     }
 

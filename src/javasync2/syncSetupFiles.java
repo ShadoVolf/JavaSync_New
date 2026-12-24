@@ -153,9 +153,16 @@ private int time;
               ClassConstants.setStatus(true);
             }
             
-        }   
+        }
           if (hadFiles){
-              u.SendLOG("Цикл синхронизации файлов установки завершен ID "+ID);
+              // НЕ SendLOG: Log_Servlet на сервере показывает эти записи
+              // в ЧАТЕ как ИНФО, а у TTS-100 файлы установки находятся
+              // КАЖДЫЙ цикл — чат заспамлен «Цикл синхронизации файлов
+              // установки завершен ID 47». Пишем только в локальный
+              // журнал программы (web-страница /log), не на сервер.
+              web.WebServer.STATUS.log("INFO",
+                      "Цикл синхронизации файлов установки завершен ID " + ID,
+                      "Setup files sync cycle finished ID " + ID);
           }
           }
           finally {
