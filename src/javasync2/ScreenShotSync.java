@@ -321,25 +321,25 @@ public class ScreenShotSync extends Sync {
         // 5) сообщение на экране W2200 -> предупреждение на сервер
         //    (ErrorLog_Servlet -> ящик app_warning + ПОЧТА со статусом warning).
         //    В письме: серийный номер установки + ТЕКСТ сообщения +
-        //    дата/время + имя файла данных (+.MDB, из заголовка окна).
+        //    дата/время + имя файла установки (+.MDB, из заголовка окна —
+        //    левый верхний угол, рядом с иконкой; у двух камер файлы свои).
         //    Троттлинг: одно и то же сообщение не повторяется, пока висит
         //    на экране; исчезло и появилось снова — отправится заново.
         if (res.message != null && res.message.trim().length() >= 3) {
             String text = res.message.trim();
             if (!text.equals(lastMessageSent)) {
                 lastMessageSent = text;
-                String filePart = (res.dataFile != null && res.dataFile.length() > 0)
-                        ? res.dataFile + ".MDB" : "файл не распознан";
+                String filePart = setupFilesPart(res);
                 String msg = "Установка №" + (serial.length() > 0 ? serial : "?")
                         + " (warning): сообщение на экране W2200: \"" + text
-                        + "\", файл " + filePart + ", " + fmt.format(new Date(now));
+                        + "\", файл установки " + filePart + ", " + fmt.format(new Date(now));
                 try {
                     new utyl().SendError(msg);
                 } catch (Throwable ex) {
                     System.err.println("[ScreenShotSync] message send failed: " + ex);
                 }
                 web.WebServer.STATUS.log("WARN", "Сообщение на экране W2200: " + text
-                        + " (файл " + filePart + ")", "W2200 screen message: " + text);
+                        + " (файл установки " + filePart + ")", "W2200 screen message: " + text);
             }
         } else {
             lastMessageSent = null;
@@ -383,6 +383,30 @@ public class ScreenShotSync extends Sync {
             System.err.println("[ScreenShotSync] send to " + servlet + " failed: " + ex);
             return false;
         }
+    }
+
+    /**
+     * Часть сообщения про файл(ы) установки: у каждого окна камеры своё имя
+     * из заголовка (левый верхний угол, рядом с иконкой приложения). Одна
+     * камера — «211226.MDB»; две — «211226-5ch1.MDB (камера 1), 211226-2ch2.MDB
+     * (камера 2)»; не распознано — «файл не распознан».
+     */
+    static String setupFilesPart(W2200ScreenAnalyzer.ScreenResult res) {
+        StringBuffer sb = new StringBuffer();
+        for (int i = 0; i < res.chambers.size(); i++) {
+            W2200ScreenAnalyzer.ChamberInfo ci = (W2200ScreenAnalyzer.ChamberInfo) res.chambers.get(i);
+            if (ci.setupFile == null || ci.setupFile.length() == 0) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(", ");
+            }
+            sb.append(ci.setupFile).append(".MDB");
+            if (res.chambers.size() > 1) {
+                sb.append(" (камера ").append(ci.chamber).append(")");
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "файл не распознан";
     }
 
     /**
