@@ -48,6 +48,13 @@ public class WebServer {
     /** Состояние сервера */
     public static volatile boolean started = false;
 
+    /** Попытка запуска web-интерфейса ЗАВЕРШИЛАСЬ (сервер поднялся, отключён
+     *  конфигурацией WebEnabled != 1 или старт упал с ошибкой порта).
+     *  Цикл файлов установки ждёт именно этот флаг, а не started: «полная
+     *  загрузка web-интерфейса» означает, что ждать больше нечего — большой
+     *  объём записи первого цикла не должен мешать загрузке интерфейса. */
+    public static volatile boolean loadCompleted = false;
+
     /** Ссылка на текущее состояние клиента для рендеринга страниц */
     public static volatile WebStatus STATUS = new WebStatus();
 
@@ -60,10 +67,12 @@ public class WebServer {
     public static void start() {
         LinkedHashMap conf = OptionsSync.getConfig();
         if (conf == null) {
+            loadCompleted = true; //ожидать загрузки нечего — конфигурации нет
             return;
         }
         if (!"1".equals(conf.get(PARAM_ENABLED))) {
             System.out.println("[WebServer] disabled (WebEnabled != 1)");
+            loadCompleted = true; //web отключён — циклу установки ждать нечего
             return;
     }
         int port = DEFAULT_PORT;
@@ -116,8 +125,15 @@ public class WebServer {
                 WebLog.detail("AUTH", "Direct MySQL connection is no longer used -"
                         + " keys " + legacy + " in Sync.config are ignored");
             }
+            //Web-интерфейс полностью загружен: маршруты зарегистрированы,
+            //сервер принимает соединения. Цикл файлов установки, ожидавший
+            //этого момента (SyncController), стартует сейчас
+            loadCompleted = true;
         } catch (IOException ex) {
             System.err.println("[WebServer] start failed on port " + port + ": " + ex);
+            //старт упал (порт занят и т.п.): повторов не будет — циклу
+            //установки больше нечего ждать
+            loadCompleted = true;
         }
     }
 

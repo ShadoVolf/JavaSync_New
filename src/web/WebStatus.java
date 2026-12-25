@@ -87,6 +87,13 @@ public class WebStatus {
     public volatile String serverIP = "";
     public volatile int serverPort = 0;
 
+    // --- тип настроек ---
+    /** Код набора файлов установки Setup_M_Type (machines.Setup_M_Type ??
+     *  M_Type): заполняется при загрузке настроек (utyl.printSetupType) и
+     *  каждым циклом файлов установки (syncSetupFiles). Отображается на
+     *  странице «Обзор» и в /api/status (setup_type). */
+    public volatile String setupType = "";
+
     // --- циклы синхронизации файлов ---
     public volatile long lastSyncStartMs = 0;
     public volatile long lastSyncEndMs = 0;
@@ -208,6 +215,7 @@ public class WebStatus {
         m.put("version", version);
         m.put("uptime_sec", Long.valueOf((System.currentTimeMillis() - startedMs) / 1000L));
         m.put("server", serverIP + ":" + serverPort);
+        m.put("setup_type", setupType);
         m.put("last_sync", lastSyncEndMs > 0 ? WebServer.fmtDateTime(lastSyncEndMs) : "");
         m.put("last_sent", Integer.valueOf(lastSent));
         m.put("last_errors", Integer.valueOf(lastErrors));

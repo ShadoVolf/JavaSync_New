@@ -275,6 +275,16 @@ public class JavaSync2 {
          //Обновляем локальный JSON файл настроек регистрации
          LocalRegSettings.save(ID, Serial, utyl.getIPLocal(), "JavaSync2", OptionsPro);
          utyl.printTableOptions(OptionsPro);//Печатаем таблицу настроек**************************************************************************
+         //Тип настроек, которые загружаем: код набора файлов установки
+         //Setup_M_Type — выводим в консоль и журнал web (виден и на странице
+         //«Обзор»): сразу видно, КАКОЙ набор файлов сравнивается и скачивается
+         u.printSetupType(ID);
+         TimingLog("Setup_M_Type resolved");
+         //Каталоги из опций создаются при отсутствии (в т.ч. шаблонные пути
+         //новой регистрации): отсутствующий каталог — не ошибка, циклы
+         //должны работать сразу, сохранение файлов создаёт вложенные пути
+         utyl.ensureOptionDirectories(OptionsPro);
+         TimingLog("Option directories ensured");
         }
         System.out.println();
         System.out.print("\u001B[32mSynchronization started.....");

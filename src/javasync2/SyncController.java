@@ -45,6 +45,18 @@ public class SyncController {
     /** Счётчик неудачных попыток автостарта подряд (для редких логов). */
     private static int autoFailures = 0;
 
+    /** Эпоха отложенного старта цикла файлов установки: stop()/start()
+     *  инкрементируют её — поток-ожидатель со старой эпохой не создаёт
+     *  таймер после того, как его запуск уже отменён. */
+    private static long setupEpoch = 0L;
+    /** Цикл файлов установки реально запущен (таймер создан). Отложенный
+     *  старт может ещё ждать полной загрузки web-интерфейса. */
+    private static volatile boolean setupStarted = false;
+    /** Цикл файлов установки включён опцией SetupFilesSyncronization=1
+     *  (последний start). Для страниц web: «ждёт загрузки web» показывается
+     *  только когда цикл вообще включён. */
+    private static volatile boolean setupEnabledFlag = false;
+
     private SyncController() {
     }
 
@@ -101,6 +113,11 @@ public class SyncController {
         runsTimer = null;
         setupTimer = null;
         shotTimer = null;
+        //отложенный старт цикла установки (ещё ждёт web) отменяем: поток-
+        //ожидатель увидит чужую эпоху и не создаст таймер после stop()
+        setupEpoch++;
+        setupStarted = false;
+        setupEnabledFlag = false;
         running = false;
         lastStopMs = System.currentTimeMillis();
         if (wasRunning) {
@@ -248,15 +265,39 @@ public class SyncController {
             }
         }
 
-        // Настройки/профили
+        // Настройки/профили: первый цикл стартует ТОЛЬКО после ПОЛНОЙ
+        // загрузки web-интерфейса (WebServer.loadCompleted): большой объём
+        // записи первого цикла (скачивание/выгрузка набора файлов) не должен
+        // мешать загрузке интерфейса и молотить диск до того, как журнал и
+        // страницы станут доступны. Раньше таймер стартовал с задержкой 0
+        // ещё до web.WebServer.start() — при смене шаблонных путей первый
+        // цикл грузил/выгружал большие объёмы молча (подробный лог SETUP
+        // виден только в полном журнале), и программа выглядела зависшей
+        // на загрузке без единой строки в консоли.
         String setupEnabled = String.valueOf(options.get("SetupFilesSyncronization"));
+        boolean setupDeferred = false;
         if ("1".equals(setupEnabled)) {
+            setupEnabledFlag = true;
             try {
-                setupTimer = new Timer();
-                //старт сразу (задержка 0): синхронизация должна начинаться
-                //при запуске программы, а не через 30 секунд
-                setupTimer.schedule(new syncSetupFiles(id, serverIP, serverPort),
-                        0, timeSec * 1000L * 5L);
+                //каталоги из опций создаются при отсутствии — цикл не должен
+                //наткнуться на «Error path not found» по шаблонным путям
+                utyl.ensureOptionDirectories(options);
+                setupEpoch++;
+                setupStarted = false;
+                final long mySetupEpoch = setupEpoch;
+                final String setupId = id;
+                final String setupServer = serverIP;
+                final int setupPort = serverPort;
+                final int setupPeriodSec = timeSec;
+                setupDeferred = !web.WebServer.loadCompleted;
+                Thread deferredStart = new Thread(new Runnable() {
+                    public void run() {
+                        waitWebAndStartSetupCycle(mySetupEpoch, setupId,
+                                setupServer, setupPort, setupPeriodSec);
+                    }
+                }, "setup-sync-deferred");
+                deferredStart.setDaemon(true);
+                deferredStart.start();
                 startedCycles++;
             } catch (Exception ex) {
                 startError = String.valueOf(ex);
@@ -330,14 +371,101 @@ public class SyncController {
         lastStartMs = System.currentTimeMillis();
         web.WebServer.STATUS.serverIP = serverIP;
         web.WebServer.STATUS.serverPort = serverPort;
-        lastResult = "Запущено циклов: " + startedCycles + " (интервал " + timeSec + " с)";
-        lastResultEn = startedCycles + " cycles started (interval " + timeSec + " s)";
+        lastResult = "Запущено циклов: " + startedCycles + " (интервал " + timeSec + " с"
+                + (setupDeferred ? "; цикл файлов установки — после полной загрузки web-интерфейса" : "") + ")";
+        lastResultEn = startedCycles + " cycles started (interval " + timeSec + " s"
+                + (setupDeferred ? "; setup files cycle - after the web UI is fully loaded" : "") + ")";
+        if (setupDeferred) {
+            web.WebServer.STATUS.log("INFO", "Цикл файлов установки будет запущен после полной загрузки web-интерфейса (большой объём записи первого цикла не должен мешать загрузке)",
+                    "Setup files cycle will start after the web UI is fully loaded (large write volume of the first cycle must not block UI loading)");
+        }
         web.WebServer.STATUS.log("INFO", "Циклы синхронизации запущены: "
                 + startedCycles + " таймеров, интервал " + timeSec + " с, сервер "
                 + serverIP + ":" + serverPort,
                 "Sync cycles started: " + startedCycles + " timers, interval "
                 + timeSec + " s, server " + serverIP + ":" + serverPort);
         return lastResult;
+    }
+
+    /**
+     * Ожидает полной загрузки web-интерфейса и запускает цикл файлов
+     * установки (таймер с периодом timeSec*5, как раньше — задержка 0 после
+     * ожидания). Вызывается из потока-демона setup-sync-deferred.
+     *
+     * Ограничение по времени (setupWebWaitMs, по умолчанию 60 с): если
+     * web-интерфейс так и не поднялся (отключён конфигурацией при позднем
+     * старте, ошибка порта), цикл запускается всё равно — синхронизация
+     * важнее ожидания: web поднимается в main сразу после SyncController.start().
+     *
+     * @param myEpoch эпоха запуска (устаревшая — таймер не создаём)
+     * @param id ID программы
+     * @param serverIP адрес сервера
+     * @param serverPort порт сервера
+     * @param timeSec интервал опций Time (сек)
+     */
+    private static void waitWebAndStartSetupCycle(long myEpoch, String id,
+            String serverIP, int serverPort, int timeSec) {
+        long deadline = System.currentTimeMillis() + setupWebWaitMs();
+        while (!web.WebServer.loadCompleted && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(200L);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        synchronized (SyncController.class) {
+            if (myEpoch != setupEpoch || !running) {
+                //пока ждали, циклы остановили/перезапустили — этот запуск
+                //устарел, таймер не создаём (новый создаст новый поток)
+                return;
+            }
+            setupTimer = new Timer();
+            //старт сразу после загрузки web (задержка 0): первый цикл
+            //синхронизации файлов установки выполняется сразу
+            setupTimer.schedule(new syncSetupFiles(id, serverIP, serverPort),
+                    0, timeSec * 1000L * 5L);
+            setupStarted = true;
+            if (!web.WebServer.loadCompleted) {
+                web.WebServer.STATUS.log("WARN", "Web-интерфейс не загрузился за "
+                        + (setupWebWaitMs() / 1000) + " с — цикл файлов установки запущен без ожидания",
+                        "Web UI did not load within " + (setupWebWaitMs() / 1000)
+                        + " s - setup files cycle started without waiting");
+            } else {
+                web.WebServer.STATUS.log("INFO", "Цикл файлов установки запущен (web-интерфейс загружен)",
+                        "Setup files cycle started (web UI loaded)");
+            }
+        }
+    }
+
+    /**
+     * Максимальное ожидание полной загрузки web-интерфейса перед стартом
+     * цикла файлов установки, мс. Системное свойство
+     * javasync.setup.webwait.ms (для тестов), по умолчанию 60 с.
+     */
+    static long setupWebWaitMs() {
+        long v = 60000L;
+        String p = System.getProperty("javasync.setup.webwait.ms");
+        if (p != null) {
+            try {
+                v = Long.parseLong(p.trim());
+            } catch (NumberFormatException ignore) {
+                //оставляем значение по умолчанию
+            }
+        }
+        return v;
+    }
+
+    /** Цикл файлов установки реально запущен (таймер создан; до этого —
+     *  отложенный старт ждёт полной загрузки web-интерфейса). */
+    public static boolean setupCycleStarted() {
+        return setupStarted;
+    }
+
+    /** Цикл файлов установки включён, но ещё не запущен (отложенный старт
+     *  ждёт полной загрузки web-интерфейса). Для бейджа на странице «Обзор». */
+    public static boolean setupCyclePending() {
+        return setupEnabledFlag && !setupStarted;
     }
 
     /**

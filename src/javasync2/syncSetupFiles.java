@@ -65,6 +65,15 @@ private int time;
         boolean hadFiles=false;
         LocalFileSearch find = new LocalFileSearch();
         String path=OptionsPro.get("SetupFileDirectory").toString();
+        //Тип настроек, которые загружаем: код набора файлов установки
+        //Setup_M_Type — в журнал web и консоль при каждом цикле (троттлинг
+        //1/мин): сразу видно, КАКОЙ набор сравнивается и скачивается —
+        //диагностика «сервер ведёт набор 27, а клиент сравнивает набор 1»
+        //без доступа к БД. Значение также уходит на страницу «Обзор»
+        web.WebServer.STATUS.setupType = Setup_ID == null ? "" : Setup_ID;
+        web.WebServer.STATUS.logThrottled("setup-type", "INFO",
+                "Цикл файлов установки: тип настроек Setup_M_Type=" + Setup_ID
+                + " (ID " + ID + "), каталог " + path);
         String Mask = null;
         Vector f= new Vector();
         String fileType;
@@ -92,7 +101,15 @@ private int time;
             //доходит до Restore_Setup — файлы, перенесённые командой
             //администратора в основную таблицу, должны попасть на диск
             //и без каталога (сохранение создаёт каталог само)
-            f=testFiles(scanLocalFiles(find, path, Masktemp, ID));
+            Vector scanned = scanLocalFiles(find, path, Masktemp, ID);
+            //видимость скана в сокращённом журнале и консоли: сколько файлов
+            //найдено по маске — при большом объёме записи видно, что цикл
+            //жив и чем занят (раньше вся диагностика была только в полном
+            //журнале, и цикл выглядел «зависшим без лога»)
+            web.WebServer.STATUS.logThrottled("setup-scan-" + Masktemp, "INFO",
+                    "Цикл файлов установки ID " + ID + ": скан " + path
+                    + " (маска " + Masktemp + ") → найдено " + scanned.size() + " файл(ов)");
+            f=testFiles(scanned);
             if (f.size()>0 & fileType!=null){
                hadFiles=true;
                FilesRead fa = new FilesRead(path);
@@ -116,7 +133,11 @@ private int time;
              FilesRead fa1 = new FilesRead(path);
             Mask=OptionsPro.get("TempProfileFiltr").toString();
             fileType=Get_File_Type(Mask);
-            f=testFiles(scanLocalFiles(find, path, Mask, ID));
+            Vector scannedTp = scanLocalFiles(find, path, Mask, ID);
+            web.WebServer.STATUS.logThrottled("setup-scan-" + Mask, "INFO",
+                    "Цикл файлов установки ID " + ID + ": скан " + path
+                    + " (маска " + Mask + ") → найдено " + scannedTp.size() + " файл(ов)");
+            f=testFiles(scannedTp);
             if (f.size()>0 & fileType!=null){
                 hadFiles=true;
                 WriteFiles(Add_FileType(fa1.Add_FileData(f),fileType));

@@ -463,6 +463,84 @@ A/B/C: локальные настройки + сервер принял / не 
 166 OK / 0 FAIL, `BlackHoleTimeoutTest`, self-test'ы setup/options — без
 изменений.
 
+### Тип настроек Setup_M_Type виден везде; каталоги создаются; цикл файлов установки стартует после полной загрузки web (2026-12-25, продолжение 2)
+
+ПОВОД — отчёт с установки 72739 после смены ШАБЛОННЫХ путей
+(`program_options_type` → `E:\W2200_72739`, `E:\W2200_72739\Data`,
+`E:\W2200_72739\Runs`, `E:\W2200_72739\Cal`, `E:\Archive`): запись в БД
+прошла корректно (Program_Options_ID 284), но javasync «завис на моменте
+загрузки без лога». Причины две: (1) цикл файлов установки стартовал с
+задержкой 0 ЕЩЁ ДО `web.WebServer.start()` — первый цикл по новым путям
+грузил/выгружал большой объём молча, а весь подробный лог SETUP
+(`setupLog → logVerbose`) виден только в «полном журнале» — в консоли и
+сокращённом журнале ни одной строки; (2) тип загружаемых настроек
+(код набора `Setup_M_Type`) нигде не показывался — нельзя было понять,
+какой набор сравнивается и скачивается.
+
+СДЕЛАНО:
+
+- **Setup_M_Type в консоли и журнале при загрузке настроек** —
+  `utyl.printSetupType(ID)` (после «Options Table» в `JavaSync2.main`):
+  строка `Setup_M_Type: 27 (тип машины M_Type=1) — тип настроек: код
+  набора файлов установки` в консоли + запись в журнале web; при
+  недоступной карте машины — WARN «будет определён циклом файлов
+  установки» (загрузка не прерывается). Каждый цикл файлов установки
+  пишет в журнал и консоль `Цикл файлов установки: тип настроек
+  Setup_M_Type=27 (ID …), каталог …` (троттлинг 1/мин) — видно, КАКОЙ
+  набор сравнивается и скачивается, без доступа к БД;
+- **Setup_M_Type в интерфейсе** — страница «Обзор», строка «Тип настроек
+  (Setup_M_Type)» с бейджем «цикл ждёт загрузки web», пока отложенный
+  старт ждёт web-интерфейс; `/api/status` — поле `setup_type`
+  (`WebStatus.setupType` заполняют `printSetupType` и цикл установки);
+- **видимость скана** — результат скана локальных файлов настройки
+  (`скан <каталог> (маска …) → найдено N файл(ов)`) пишется в журнал и
+  консоль всегда (не только в полном журнале): при большом объёме записи
+  видно, что цикл жив и чем занят;
+- **отсутствующие каталоги создаются** — `utyl.ensureOptionDirectories`:
+  все каталоги опций (`SetupFileDirectory`, `RunFileDirectory`,
+  `ArchiveLocalDirectory`, `CalibratonDirectory`, `RunFile`,
+  `MeasureFilesDirectory`, `OriginalFilesDirectory`,
+  `OptionsFileDirectory`) создаются (`mkdirs`) при отсутствии сразу после
+  загрузки опций (`JavaSync2.main`) и при каждом старте циклов
+  (`SyncController.start`): «даже если папки нет — её нужно просто
+  создать», смена шаблонных путей не оставляет циклы без каталогов;
+  каждый созданный каталог виден в консоли и журнале, ошибка создания —
+  ERROR с причиной; `ServerFileDirectory` не трогается (это имя папки на
+  сервере, а не локальный путь);
+- **цикл файлов установки стартует только после ПОЛНОЙ загрузки
+  web-интерфейса** — `SyncController.start()` больше не создаёт таймер
+  `syncSetupFiles` с задержкой 0: запускается поток-демон
+  `setup-sync-deferred`, который ждёт `web.WebServer.loadCompleted`
+  (флаг выставляется `WebServer.start()` во ВСЕХ ветках: сервер поднялся /
+  отключён `WebEnabled != 1` / ошибка порта) и только потом создаёт таймер
+  (задержка 0, период `Time*5` как раньше). Большой объём записи первого
+  цикла не мешает загрузке интерфейса, а вся активность видна в журнале с
+  первой секунды. Ограничение ожидания — 60 с (системное свойство
+  `javasync.setup.webwait.ms`): если web так и не поднялся, цикл всё равно
+  стартует с WARN — синхронизация важнее ожидания. `stop()`/`restart()`
+  отменяют ожидание (эпоха запуска): отменённый поток не создаёт таймер;
+  при уже загруженном web (перезапуск из web, WebDevMain) цикл стартует
+  сразу, как раньше.
+
+Цепочка на установке со сменённым IP (продолжение): … → «Options Table»
+с локальными значениями → `Setup_M_Type: 27` в консоли и журнале →
+отсутствующие каталоги созданы → web-интерфейс загружается → цикл файлов
+установки стартует (журнал: «Цикл файлов установки запущен (web-интерфейс
+загружен)») → скан и тип настроек видны в журнале и на «Обзоре».
+
+Проверка: `SetupWebDeferredSelfTest` (новый, 25 проверок — A: создание
+отсутствующих каталогов, вложенные пути, null/пустые/«null» пропускаются,
+повторный вызов ничего не создаёт; B: `printSetupType` заполняет
+`WebStatus.setupType` и журнал; C: цикл установки не запускается и НЕ
+ходит на сервер, пока web не загружен, после `loadCompleted=true`
+запускается и заполняет тип настроек; D: дедлайн `javasync.setup.webwait.ms`
+— старт без web с WARN; E: `stop()` отменяет отложенный таймер — ALL
+PASS). Регресс: `RegLocalOptionsPriorityTest` ALL PASS, `GetIdEmptyResponseTest`
+ALL PASS, `JarStandaloneSmokeTest` ALL PASS (jar пересобран: +1 класс
+`SyncController$2`, манифест сохранён, class version 50), `BlackHoleTimeoutTest`
+ALL PASS, `ServerSelectTest` PASSED, `WebAuthTest` PASSED, `WebSmokeTest`
+166 OK / 0 FAIL, self-test'ы setup/options/OCR(KH7700/TTS) — без изменений.
+
 ### ConnectUtils встроен в проект (внешний jar удалён, 2026-12-25)
 
 Используемая клиентом функциональность библиотеки `ConnectUtils.jar`
@@ -600,7 +678,7 @@ WebAuthTest, ServerSelectTest, self-test'ы OCR/setup — без изменен�
      данных, отправка на сервер, последний скриншот `/kh7700/shot.png`),
      пункт меню и карточка «Камера KH7700» на «Обзоре».
    - самопроверка на реальных скриншотах станции:
-     `java -cp build/classes javasync2.KH7700OcrSelfTest` (файлы
+     `java -cp build/test-classes:build/classes:lib/* javasync2.KH7700OcrSelfTest` (файлы
      `test/data/KH7700_ACTIVE.png` / `KH7700_PASSIVE.png`; ожидания —
      ACTIVE: температура -4.99, файл «211226-q»; PASSIVE: окно найдено,
      Abort нет).
@@ -650,7 +728,7 @@ WebAuthTest, ServerSelectTest, self-test'ы OCR/setup — без изменен�
      скриншот `/tts100/shot.png`), пункт меню и карточка «Камеры TTS-100»
      на «Обзоре».
    - самопроверка на реальном скриншоте станции:
-     `java -cp build/classes javasync2.TTSSelfTest` (файл
+     `java -cp build/test-classes:build/classes:lib/* javasync2.TTSSelfTest` (файл
      `test/data/TTS100-active_1.JPG`; ожидания — камера 1 RUN
      «Soaking…» 79.98, камера 2 IDLE «Idle» 24.58).
 
@@ -693,7 +771,7 @@ Value удваивается перед отправкой, сервер «съ�
 «\\» сохраняются как «\\». Когда сервер перейдёт на PreparedStatement,
 удвоение убирается в ОДНОМ месте — строка
 `out.put("Options", doubleBackslashesInValues(data));` в `utyl.UpdateOptions`.
-Самопроверка: `java -cp build/classes javasync2.OptionsBackslashSelfTest`
+Самопроверка: `java -cp build/test-classes:build/classes:lib/* javasync2.OptionsBackslashSelfTest`
 (моделирует семантику литералов MySQL, полный цикл исходное → удвоенное →
 «съеденное» == исходное).
 
@@ -778,7 +856,7 @@ MeasureSQL/DashBoard_New не затрагиваются; калибровки �
 независимо от `Status`, вставка при отсутствии файла в основном наборе,
 диагностика ошибок SQL вместо молчаливого проглатывания.
 
-Самопроверка: `java -cp build/classes javasync2.SetupFilesRestoreSelfTest`
+Самопроверка: `java -cp build/test-classes:build/classes:lib/* javasync2.SetupFilesRestoreSelfTest`
 (восстановление пустого ПК, совпадение FileName+Path+MD5, NULL MD5,
 обновление кэша). Регресс: `SetupTypeSelfTest`, `OptionsBackslashSelfTest`,
 `WebAuthTest`, `WebSmokeTest` — без изменений.
@@ -813,7 +891,7 @@ staging в основную таблицу при этом работал (вы�
 Самопроверка дополнена кейсами `scanLocalFiles`: отсутствующий каталог →
 пустой набор без исключения, весь набор сервера недостаёт и скачивается,
 файл в существующем каталоге находится с относительным путём «...».
-`java -cp build/classes javasync2.SetupFilesRestoreSelfTest` — 19 кейсов.
+`java -cp build/test-classes:build/classes:lib/* javasync2.SetupFilesRestoreSelfTest` — 19 кейсов.
 
 ### Подробный лог запросов, фильтр FileType и страница «Файлы набора» (2026-12-25, продолжение 2)
 
@@ -855,7 +933,7 @@ staging в основную таблицу при этом работал (вы�
   `SetupFileDirectory`, минуя фильтры Status/FileType; результат по каждой
   строке — в журнале (`/log`), итог — на странице. Под-папки Path создаются.
 
-Самопроверки: `java -cp build/classes web.WebSetupFilesSelfTest` — 11
+Самопроверки: `java -cp build/test-classes:build/classes:lib/* web.WebSetupFilesSelfTest` — 11
 кейсов (ID из чекбоксов формы в числовом порядке; пути под-папок:
 `Sub`, `Sub1\Sub2`, «/»→разделитель ОС, «...»/NULL/пусто → корень, корень
 с завершающим разделителем; mkdirs вложенных каталогов).
@@ -1017,18 +1095,20 @@ FAIL «files page run dir tab». Воспроизведение до фикса:
 ```bash
 javac -source 8 -target 8 -encoding UTF-8 -cp "lib/*" -d build/classes \
     src/javasync2/*.java src/web/*.java src/Servers/Apps/*.java src/Options/*.java
-# тесты (test/javasync2, test/web) компилируются отдельно после src:
+# тесты (test/javasync2, test/web) компилируются отдельно от src —
+# в build/test-classes, чтобы build/classes (и dist/JavaSync2.jar из него)
+# содержали только классы продакшена (состав как в git):
 javac -source 8 -target 8 -encoding UTF-8 -cp "build/classes:lib/*" \
-    -d build/classes test/javasync2/*.java test/web/*.java
+    -d build/test-classes test/javasync2/*.java test/web/*.java
 # WebSmokeTest/WebAuthTest запускайте из каталога БЕЗ RegSettings.json
 # (в корне репозитория он есть: локальные опции перебьют опции теста):
 mkdir -p build/testwork && cd build/testwork
-java -cp ../../build/classes:../../lib/* web.WebSmokeTest
-java -cp ../../build/classes:../../lib/* web.WebAuthTest
+java -cp ../../build/test-classes:../../build/classes:../../lib/* web.WebSmokeTest
+java -cp ../../build/test-classes:../../build/classes:../../lib/* web.WebAuthTest
 # ServerSelectTest пишет RegSettings.json / ServerSettings.json / RegPaths.info
 # в текущий каталог — отдельный пустой каталог:
 mkdir -p ../testwork2 && cd ../testwork2
-java -cp ../../build/classes:../../lib/* web.ServerSelectTest
+java -cp ../../build/test-classes:../../build/classes:../../lib/* web.ServerSelectTest
 cd ../..
 # Репро бага «регистрация на новом IP не происходит автоматически»:
 # mock-сервер отвечает ПУСТОЙ строкой на getProgramID (как сервер Main
@@ -1036,7 +1116,7 @@ cd ../..
 # ID и загрузить опции. Запуск из пустого каталога (см. ServerSelectTest):
 mkdir -p build/getid-test && cd build/getid-test
 java -Dappserver.connectTimeout=3000 -Dappserver.readTimeout=5000 \
-    -cp ../../build/classes:../../lib/* javasync2.GetIdEmptyResponseTest
+    -cp ../../build/test-classes:../../build/classes:../../lib/* javasync2.GetIdEmptyResponseTest
 cd ../..
 # Приоритет ЛОКАЛЬНЫХ настроек при регистрации нового IP: на ПК есть
 # сохранённые RegSettings.json — при RegProgramID они записываются в БД
@@ -1045,26 +1125,34 @@ cd ../..
 # (новая установка — шаблон). Запуск из пустого каталога:
 mkdir -p build/reglocal-test && cd build/reglocal-test
 java -Dappserver.connectTimeout=3000 -Dappserver.readTimeout=5000 \
-    -cp ../../build/classes:../../lib/* javasync2.RegLocalOptionsPriorityTest
+    -cp ../../build/test-classes:../../build/classes:../../lib/* \
+    javasync2.RegLocalOptionsPriorityTest
+cd ../..
+# Тип настроек Setup_M_Type в консоли/журнале, создание отсутствующих
+# каталогов и отложенный старт цикла файлов установки до полной загрузки
+# web (сценарии A-E, см. раздел выше). Запуск из пустого каталога:
+mkdir -p build/setupweb-test && cd build/setupweb-test
+java -cp ../../build/test-classes:../../build/classes:../../lib/* \
+    javasync2.SetupWebDeferredSelfTest
 cd ../..
 # Автономность dist/JavaSync2.jar (ConnectUtils.jar больше не нужен):
 # тест запускает jar отдельным процессом с mock-сервером /Main/* —
 # полный путь новый IP → регистрация → опции → старт циклов
 mkdir -p build/jar-test/dist && cp dist/JavaSync2.jar build/jar-test/dist/ \
     && cp -r dist/lib build/jar-test/dist/
-java -cp build/classes javasync2.JarStandaloneSmokeTest build/jar-test
+java -cp build/test-classes:build/classes javasync2.JarStandaloneSmokeTest build/jar-test
 # Таймауты встроенных Servers.Apps (чёрная дыра — readTimeout, закрытый
 # порт — мгновенный отказ):
 java -Dappserver.readTimeout=3000 -Dappserver.connectTimeout=2000 \
-    -cp build/classes:lib/* BlackHoleTimeoutTest
+    -cp build/test-classes:build/classes:lib/* BlackHoleTimeoutTest
 # Самопроверка OCR KH7700 на приложенных скриншотах станции
 # (test/data/KH7700_ACTIVE.png, KH7700_PASSIVE.png): ACTIVE — температура
 # -4.99, файл данных «211226-q»; PASSIVE — окно найдено, кнопки Abort нет
-java -cp build/classes javasync2.KH7700OcrSelfTest
+java -cp build/test-classes:build/classes:lib/* javasync2.KH7700OcrSelfTest
 # Самопроверка OCR TTS-100 на приложенном скриншоте станции
 # (test/data/TTS100-active_1.JPG): камера 1 RUN «Soaking….» 79.98,
 # камера 2 IDLE «Idle» 24.58
-java -cp build/classes javasync2.TTSSelfTest
+java -cp build/test-classes:build/classes:lib/* javasync2.TTSSelfTest
 # Самопроверка OCR W2200 на приложенных скриншотах станции (test/data):
 # 1) RUN -60.00, файл установки 211226, «Run Finished 21-Dec-2026 16:05:29...»;
 # 2) RUN -60.00, файл 211226 (активное окно), «Run Finished 23-Dec-2026 18:20:54...»;
@@ -1072,14 +1160,14 @@ java -cp build/classes javasync2.TTSSelfTest
 #    «Run Stop?ed by Operator 24-Dec-2026 09:47:18...»;
 # 4) ДВЕ камеры: файлы 211226-5ch1 / 211226-2ch2 (имя с буквами),
 #    «Unable to reach temperature.» (Chamber Timeout, Retry/Cancel)
-java -cp build/classes javasync2.W2200OcrSelfTest
+java -cp build/test-classes:build/classes:lib/* javasync2.W2200OcrSelfTest
 # один снимок с аннотированным PNG (рамки: индикатор, поля, файл
 # установки в заголовке, сообщение):
-java -cp build/classes javasync2.W2200OcrSelfTest test/data/W2200_TIMEOUT_2chambers_211226.jpg /tmp/annotated.png
+java -cp build/test-classes:build/classes:lib/* javasync2.W2200OcrSelfTest test/data/W2200_TIMEOUT_2chambers_211226.jpg /tmp/annotated.png
 # Самопроверка троттлинга чата TTS-100: рабочие фазы (Soaking/Measuring
 # Parameters) молчат, «Test complete»/«Idle» и ошибки — один раз при
 # появлении (последовательности состояний без отправки на сервер)
-java -cp build/classes javasync2.TTSChatThrottleSelfTest
+java -cp build/test-classes:build/classes:lib/* javasync2.TTSChatThrottleSelfTest
 ```
 
 Smoke-тест (вход, страницы, права), юнит-тест `WebAuthTest` (нормализация

@@ -114,6 +114,12 @@ public class WebHandlers {
                         ? "<span class=\"badge badge-ok\">Работают</span>"
                         + " (перезапусков из web: " + javasync2.SyncController.restarts() + ")"
                         : "<span class=\"badge badge-error\">Остановлены</span>")
+                + kvHtml("Тип настроек (Setup_M_Type)", st.setupType.length() > 0
+                        ? "<b>" + WebServer.esc(st.setupType) + "</b> — код набора файлов установки"
+                        + (javasync2.SyncController.setupCyclePending()
+                                ? " <span class=\"badge badge-error\" title=\"Цикл файлов установки ещё не запущен: ждёт полной загрузки web-интерфейса\">цикл ждёт загрузки web</span>"
+                                : "")
+                        : "—")
                 + kv("ID / серийный номер", WebServer.esc(String.valueOf(m.get("id"))) + " / " + WebServer.esc(String.valueOf(m.get("serial"))))
                 + kv("IP станции", WebServer.esc(String.valueOf(m.get("ip"))))
                 + kv("Сервер синхронизации (выбранный)", WebServer.esc(String.valueOf(m.get("server"))))

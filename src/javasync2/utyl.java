@@ -849,6 +849,118 @@ private void ChangeServer(){
 
       
   }
+
+  /**
+   * Каталоги локальных файлов из опций программы: ключ -> создаются
+   * при отсутствии (см. ensureOptionDirectories). ServerFileDirectory не
+   * входит — это ИМЯ папки на сервере, а не локальный путь.
+   */
+  public static final String[] DIRECTORY_OPTION_KEYS = {
+      "SetupFileDirectory",      // настройки/профили (корень набора)
+      "RunFileDirectory",        // очередь измерений
+      "ArchiveLocalDirectory",   // локальный архив
+      "CalibratonDirectory",     // калибровки
+      "RunFile",                 // Run-файлы (Current1.mdb / TTSProduction.mdb)
+      "MeasureFilesDirectory",   // обработанные замеры (Excel)
+      "OriginalFilesDirectory",  // оригиналы файлов
+      "OptionsFileDirectory"     // файлы опций
+  };
+
+  /**
+   * Создаёт отсутствующие каталоги из опций программы. Смена шаблонных
+   * путей (новая регистрация, новый шаблон program_options_type) не должна
+   * оставлять циклы синхронизации без каталогов: отсутствующий каталог —
+   * не ошибка, а просто ещё не созданный путь («E:\W2200_72739 папка есть.
+   * Но даже если её нет — её нужно просто создать»). Каждый созданный
+   * каталог виден в консоли и журнале web.
+   *
+   * @param options карта опций (может быть null — тогда ничего не делаем)
+   * @return сколько каталогов создано
+   */
+  public static int ensureOptionDirectories(HashMap options){
+      if (options == null){
+          return 0;
+      }
+      int created = 0;
+      for (int i = 0; i < DIRECTORY_OPTION_KEYS.length; i++){
+          String key = DIRECTORY_OPTION_KEYS[i];
+          Object v = options.get(key);
+          if (v == null){
+              continue;
+          }
+          String path = v.toString().trim();
+          if (path.length() == 0 || path.equals("null")){
+              continue;
+          }
+          File dir = new File(path);
+          if (dir.exists()){
+              continue;
+          }
+          boolean ok = false;
+          try {
+              ok = dir.mkdirs();
+          } catch (SecurityException sec) {
+              ok = false;
+          }
+          if (ok || dir.exists()){
+              created++;
+              System.out.println("[Directories] created missing " + key + ": " + path);
+              web.WebServer.STATUS.log("INFO",
+                      "Создан отсутствующий каталог настроек " + key + ": " + path,
+                      "Created missing settings directory " + key + ": " + path);
+          }
+          else {
+              System.err.println("[Directories] FAILED to create " + key + ": " + path
+                      + " (нет прав или путь занят файлом)");
+              web.WebServer.STATUS.log("ERROR",
+                      "Не удалось создать каталог " + key + ": " + path
+                              + " (нет прав или путь занят файлом) — проверьте опции программы",
+                      "Failed to create directory " + key + ": " + path
+                              + " (no permission or path is occupied by a file) - check program options");
+          }
+      }
+      return created;
+  }
+
+  /**
+   * Тип настроек, которые загружает программа: код набора файлов установки
+   * Setup_M_Type (machines.Setup_M_Type ?? machines.M_Type, см. getSetupType).
+   * Печатается при загрузке настроек в консоль и журнал web и запоминается
+   * в WebStatus.setupType для страницы «Обзор» (/api/status: setup_type).
+   *
+   * @return код набора либо null, если карту машины получить не удалось
+   */
+  public String printSetupType(String ID){
+      String setupType;
+      String machineType = null;
+      try {
+          setupType = getSetupType(ID);
+          HashMap machine = ClassConstants.get_Machine();
+          if (machine != null && machine.get("Type") != null){
+              machineType = machine.get("Type").toString();
+          }
+      } catch (Throwable t) {
+          //карта машины недоступна (сервер не ответил): тип не определён —
+          //это не должно останавливать загрузку, цикл установки повторит
+          //запрос и заполнит значение
+          System.err.println("Setup_M_Type: не определён (" + t + ")");
+          web.WebServer.STATUS.log("WARN",
+                  "Тип настроек установки (Setup_M_Type) не определён: сервер не отдал карту машины — будет определён циклом файлов установки",
+                  "Setup settings type (Setup_M_Type) unknown: server did not return the machine card - the setup files cycle will resolve it");
+          return null;
+      }
+      String extra = machineType != null ? " (тип машины M_Type=" + machineType + ")" : "";
+      System.out.println("Setup_M_Type: " + setupType + extra
+              + " — тип настроек: код набора файлов установки");
+      web.WebServer.STATUS.setupType = setupType == null ? "" : setupType;
+      web.WebServer.STATUS.log("INFO",
+              "Загружены настройки установки: тип настроек Setup_M_Type=" + setupType + extra
+                      + " — код набора файлов установки, по которому сравниваются и скачиваются файлы",
+              "Setup settings loaded: setup type Setup_M_Type=" + setupType + extra
+                      + " - setup files set code used for comparison and download");
+      return setupType;
+  }
+
   public static void printTableUpdateFilesList(ArrayList table){
       if (isXP())
       {
