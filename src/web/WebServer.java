@@ -89,19 +89,25 @@ public class WebServer {
             INSTANCE = server;
             started = true;
             System.out.println("[WebServer] started on port " + port + " (http://" + utyl.getIPLocal() + ":" + port + "/)");
+            // Выбор активного сервера — в фоне: баннер и страницы не ждут
+            // сетевые таймауты недоступных серверов (запуск в IDE, сбой сети).
+            // Раньше баннер через modeTitleEn -> serverHost синхронно запускал
+            // Connection.TestServers и старт «вис» на MES1:8080 до таймаута.
+            WebAuth.startResolveAsync();
             WebServer.STATUS.log("SERVER", "Вход в web-интерфейс: " + WebAuth.modeTitle(),
                     "Web UI login: " + WebAuth.modeTitleEn());
             // Режим авторизации — сразу видно в консоли,
             // чтобы «неправильный логин» диагностировался без догадок
+            // (по текущему состоянию, без сетевого выбора — см. startResolveAsync)
             boolean viaServer = WebAuth.viaServerEnabled()
-                    && WebAuth.serverHost(javasync2.OptionsSync.getConfig()).length() > 0;
+                    && WebAuth.serverHostCurrent().length() > 0;
             WebLog.detail("AUTH", "Auth mode: " + (viaServer
-                    ? "via application server (" + WebAuth.serverHost(javasync2.OptionsSync.getConfig())
+                    ? "via application server (" + WebAuth.serverHostCurrent()
                         + ":" + WebAuth.serverPort(javasync2.OptionsSync.getConfig())
                         + WebAuth.serverPath(javasync2.OptionsSync.getConfig())
                         + "), direct MySQL connection is not used"
                     : "local login " + WebAuth.localLoginsTitle()
-                        + " (" + WebAuth.missingAuthKeysEn() + ")")
+                        + " (" + WebAuth.missingAuthKeysCurrentEn() + ")")
                     + ", verbose log: " + (WebLog.isVerbose() ? "on" : "off"));
             // ключи прежнего прямого подключения к MySQL в Sync.config больше
             // не читаются — сообщаем об этом один раз при старте

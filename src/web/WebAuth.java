@@ -176,18 +176,22 @@ public class WebAuth {
                 + " — подробности в консоли программы");
     }
 
-    /** Режим, который будет использован следующим входом (для страницы /login). */
+    /** Режим, который будет использован следующим входом (для страницы /login).
+     *  По ТЕКУЩЕМУ состоянию, без сетевого выбора сервера: пока активный
+     *  сервер не выбран (выбор идёт фоном) — режим «local». */
     public static String currentMode() {
-        if (viaServerEnabled() && serverHost(OptionsSync.getConfig()).length() > 0) {
+        if (viaServerEnabled() && serverHostCurrent().length() > 0) {
             return "server";
         }
         return "local";
     }
 
-    /** Человекочитаемое название режима для страницы входа. */
+    /** Человекочитаемое название режима для страницы входа. Без сетевого
+     *  выбора: страница входа должна открываться мгновенно даже на машине,
+     *  где серверы приложений из Sync.config недоступны (IDE, сбой сети). */
     public static String modeTitle() {
-        if (viaServerEnabled() && serverHost(OptionsSync.getConfig()).length() > 0) {
-            return "Через сервер приложений (" + serverHost(OptionsSync.getConfig())
+        if (viaServerEnabled() && serverHostCurrent().length() > 0) {
+            return "Через сервер приложений (" + serverHostCurrent()
                     + ":" + serverPort(OptionsSync.getConfig()) + ")";
         }
         return "Локальные пользователи (" + localLoginsTitle() + ")";
@@ -196,10 +200,11 @@ public class WebAuth {
     /**
      * Тот же текст режима входа на английском — для консольного лога
      * (консоль ведётся на английском, страницы web — на русском).
+     * Без сетевого выбора — см. modeTitle().
      */
     public static String modeTitleEn() {
-        if (viaServerEnabled() && serverHost(OptionsSync.getConfig()).length() > 0) {
-            return "via application server (" + serverHost(OptionsSync.getConfig())
+        if (viaServerEnabled() && serverHostCurrent().length() > 0) {
+            return "via application server (" + serverHostCurrent()
                     + ":" + serverPort(OptionsSync.getConfig()) + ")";
         }
         return "local users (" + localLoginsTitle() + ")";
@@ -255,6 +260,53 @@ public class WebAuth {
         return "";
     }
 
+    /**
+     * missingAuthKeys по ТЕКУЩЕМУ состоянию, без сетевого выбора сервера —
+     * для баннера старта web (WebServer.start), который не должен ждать
+     * сетевые таймауты: выбор выполняется фоном (startResolveAsync).
+     */
+    static String missingAuthKeysCurrent() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        if (conf == null) {
+            return "Sync.config не загружен (конфигурация пуста)";
+        }
+        if ("0".equals(str(conf.get(CFG_ENABLED), "1").trim())) {
+            return CFG_ENABLED + ":0 — внешняя авторизация выключена";
+        }
+        if ("0".equals(str(conf.get(CFG_VIA_SERVER), "1").trim())) {
+            return CFG_VIA_SERVER + ":0 — проверка через сервер приложений выключена";
+        }
+        if (serverHostCurrent().length() == 0) {
+            if (conf.get(FALLBACK_SERVER_HOST) == null) {
+                return "в Sync.config не заданы серверы приложений (" + FALLBACK_SERVER_HOST + ")";
+            }
+            return "активный сервер приложений ещё не выбран (выбор выполняется в фоне или серверы не ответили)";
+        }
+        return "";
+    }
+
+    /** missingAuthKeysCurrent на английском — для консольного лога. */
+    static String missingAuthKeysCurrentEn() {
+        LinkedHashMap conf = OptionsSync.getConfig();
+        if (conf == null) {
+            return "Sync.config not loaded (empty configuration)";
+        }
+        if ("0".equals(str(conf.get(CFG_ENABLED), "1").trim())) {
+            return CFG_ENABLED + ":0 — external authorization disabled";
+        }
+        if ("0".equals(str(conf.get(CFG_VIA_SERVER), "1").trim())) {
+            return CFG_VIA_SERVER + ":0 — application-server check disabled";
+        }
+        if (serverHostCurrent().length() == 0) {
+            if (conf.get(FALLBACK_SERVER_HOST) == null) {
+                return "no application servers in Sync.config (" + FALLBACK_SERVER_HOST + ")";
+            }
+            return "active application server not selected yet"
+                    + " (background selection in progress or servers did not respond)";
+        }
+        return "";
+    }
+
     // -------------------------------------- авторизация через сервер приложений
 
     /**
@@ -279,6 +331,20 @@ public class WebAuth {
     private static final long RESOLVE_INTERVAL_MS = 60000L;
     /** Итог последнего выбора: true — оба сервера из Sync.config не ответили. */
     private static volatile boolean resolveFailed = false;
+    /** Повторная попытка выбора, когда активный сервер ещё НЕ выбран (обе
+     *  попытки провалились): не чаще раза в 10 секунд. Раньше троттлинг
+     *  действовал только при выбранном сервере — на машине без доступа к
+     *  серверам приложений (запуск в IDE) КАЖДЫЙ запрос страницы входа заново
+     *  ждал сетевые таймауты обоих серверов, страница «висла» десятки секунд
+     *  (2026-12-25, лог 14:49:40 GET /login -> AUTH -> остановка сборки). */
+    private static final long FAIL_RETRY_INTERVAL_MS = 10000L;
+    /** Предел ожидания уже идущего выбора другим потоком (поток входа). */
+    private static final long RESOLVE_WAIT_MS = 30000L;
+    /** Выбор сервера выполняется прямо сейчас (гвард от параллельных опросов
+     *  сети: соседние запросы страниц и поток входа не запускают второй). */
+    private static volatile boolean resolving = false;
+    /** Блокировка гварда выбора (завершившийся выбор будит ожидающих). */
+    private static final Object resolveLock = new Object();
 
     /**
      * Выбирает активный сервер приложений по алгоритму утилиты соединения
@@ -290,7 +356,12 @@ public class WebAuth {
      * определён (web или клиент синхронизации выбрали его раньше) —
      * перепроверка текущего, затем списка серверов, затем конфига
      * (не чаще раза в RESOLVE_INTERVAL_MS; для немедленной перепроверки
-     * после сбоя caller сбрасывает lastResolveMs).
+     * после сбоя caller сбрасывает lastResolveMs). Пока выбор не удался,
+     * повтор предпринимается не чаще раза в FAIL_RETRY_INTERVAL_MS — иначе
+     * каждый запрос страницы заново ждал бы сетевые таймауты. Если выбор
+     * уже выполняется в другом потоке (фоновый при старте web или соседний
+     * запрос), этот поток дожидается его результата (не дольше
+     * RESOLVE_WAIT_MS), а не запускает параллельный второй опрос.
      *
      * @param conf конфигурация Sync.config
      */
@@ -301,41 +372,68 @@ public class WebAuth {
             return; // серверы приложений в конфиге не описаны полностью
         }
         long now = System.currentTimeMillis();
-        if (OptionsSync.getServer() != null && now - lastResolveMs < RESOLVE_INTERVAL_MS) {
+        boolean haveServer = OptionsSync.getServer() != null;
+        if (haveServer && now - lastResolveMs < RESOLVE_INTERVAL_MS) {
             return; // недавно уже перепроверяли
         }
+        if (!haveServer && now - lastResolveMs < FAIL_RETRY_INTERVAL_MS) {
+            return; // выбор недавно провалился — не долбим сеть с каждым запросом
+        }
+        synchronized (resolveLock) {
+            if (resolving) {
+                // выбор уже идёт в другом потоке: дождаться его результата,
+                // параллельный второй опрос только удваивает таймауты
+                long deadline = System.currentTimeMillis() + RESOLVE_WAIT_MS;
+                while (resolving && System.currentTimeMillis() < deadline) {
+                    try {
+                        resolveLock.wait(1000);
+                    } catch (InterruptedException e) {
+                        break;
+                    }
+                }
+                return;
+            }
+            resolving = true;
+        }
         lastResolveMs = now;
-        // TestServers читает Application_Server_Main_Port как число —
-        // не вызываем её с некорректным значением
-        String mainPort = String.valueOf(conf.get(FALLBACK_SERVER_PORT)).trim();
-        if (!mainPort.matches("[0-9]+")) {
-            resolveFailed = true;
-            WebLog.detail("AUTH", "Key " + FALLBACK_SERVER_PORT + " = "
-                    + WebLog.dump(mainPort) + " is not a number - server selection skipped");
-            return;
-        }
-        boolean error;
-        if (OptionsSync.getServer() != null) {
-            // активный уже выбран — перепроверяем его, затем список, затем конфиг
-            error = runTestServers();
-        } else {
-            String first = String.valueOf(conf.get(FALLBACK_SERVER_HOST));
-            String second = conf.get(RESERVE_SERVER_HOST) == null
-                    ? "(не задан)" : String.valueOf(conf.get(RESERVE_SERVER_HOST));
-            WebLog.detail("AUTH", "Active server not set - selecting by the algorithm"
-                    + " of the connection utility: first " + first + ":"
-                    + str(conf.get(FALLBACK_SERVER_PORT), "8080")
-                    + ", on failure - " + second);
-            error = runTestServers(conf);
-        }
-        HashMap srv = OptionsSync.getServer();
-        resolveFailed = error || srv == null;
-        if (resolveFailed) {
-            WebLog.detail("AUTH", "Application servers from Sync.config did not respond"
-                    + " (main and reserve) - server-based login is temporarily unavailable");
-        } else {
-            WebLog.detail("AUTH", "Active application server: "
-                    + srv.get("IP") + ":" + srv.get("Port"));
+        try {
+            // TestServers читает Application_Server_Main_Port как число —
+            // не вызываем её с некорректным значением
+            String mainPort = String.valueOf(conf.get(FALLBACK_SERVER_PORT)).trim();
+            if (!mainPort.matches("[0-9]+")) {
+                resolveFailed = true;
+                WebLog.detail("AUTH", "Key " + FALLBACK_SERVER_PORT + " = "
+                        + WebLog.dump(mainPort) + " is not a number - server selection skipped");
+                return;
+            }
+            boolean error;
+            if (OptionsSync.getServer() != null) {
+                // активный уже выбран — перепроверяем его, затем список, затем конфиг
+                error = runTestServers();
+            } else {
+                String first = String.valueOf(conf.get(FALLBACK_SERVER_HOST));
+                String second = conf.get(RESERVE_SERVER_HOST) == null
+                        ? "(не задан)" : String.valueOf(conf.get(RESERVE_SERVER_HOST));
+                WebLog.detail("AUTH", "Active server not set - selecting by the algorithm"
+                        + " of the connection utility: first " + first + ":"
+                        + str(conf.get(FALLBACK_SERVER_PORT), "8080")
+                        + ", on failure - " + second);
+                error = runTestServers(conf);
+            }
+            HashMap srv = OptionsSync.getServer();
+            resolveFailed = error || srv == null;
+            if (resolveFailed) {
+                WebLog.detail("AUTH", "Application servers from Sync.config did not respond"
+                        + " (main and reserve) - server-based login is temporarily unavailable");
+            } else {
+                WebLog.detail("AUTH", "Active application server: "
+                        + srv.get("IP") + ":" + srv.get("Port"));
+            }
+        } finally {
+            synchronized (resolveLock) {
+                resolving = false;
+                resolveLock.notifyAll();
+            }
         }
     }
 
@@ -405,6 +503,47 @@ public class WebAuth {
             }
         }
         return "";
+    }
+
+    /**
+     * Хост активного сервера приложений по ТЕКУЩЕМУ состоянию, без выбора
+     * (для рендера страниц web и баннера старта). Раньше эти пути вызывали
+     * serverHost(), который при незаданном активном сервере синхронно
+     * запускал Connection.TestServers: на машине разработчика оба сервера
+     * из Sync.config недоступны, и страница входа «висла» на сетевых
+     * таймаутах при каждом открытии (2026-12-25). Теперь страницы отражают
+     * текущее состояние (пусто — сервер ещё не выбран), а сам выбор
+     * выполняется фоном при старте web (startResolveAsync) и в потоке входа.
+     */
+    static String serverHostCurrent() {
+        HashMap srv = OptionsSync.getServer();
+        if (srv != null && srv.get("IP") != null) {
+            String h = String.valueOf(srv.get("IP")).trim();
+            if (h.length() > 0) {
+                return h;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Фоновый выбор активного сервера при старте web: баннер и страницы не
+     * ждут сеть, состояние заполняется параллельно. Поток демон: при остановке
+     * клиента не удерживает JVM. Повторные вызовы безопасны — resolveAppServer
+     * троттлируется и защищён гвардом от параллельного запуска.
+     */
+    public static void startResolveAsync() {
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    resolveAppServer(OptionsSync.getConfig());
+                } catch (Throwable ex) {
+                    WebLog.detail("ERROR", "Background server selection failed: " + ex);
+                }
+            }
+        }, "web-server-resolve");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Порт сервера авторизации: WebAuthServerPort, порт активного сервера,

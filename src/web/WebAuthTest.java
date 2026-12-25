@@ -271,10 +271,14 @@ public class WebAuthTest {
         cfgSrv.put(WebAuth.FALLBACK_SERVER_PORT, String.valueOf(mockPort[0]));
         javasync2.OptionsSync.setConfig(cfgSrv);
         WebServer.STATUS.serial = "76648";
-        check("server".equals(WebAuth.currentMode()), "currentMode server after resolution");
-        check(WebAuth.modeTitle().indexOf("сервер приложений") > 0, "modeTitle shows server mode");
+        // currentMode/modeTitle отражают ТЕКУЩЕЕ состояние и сами сервер не
+        // выбирают (2026-12-25: рендер страниц не должен ждать сеть) —
+        // выбираем явно, как это делает поток входа через serverHost()
+        WebAuth.resetResolveState();
         check("127.0.0.1".equals(WebAuth.serverHost(cfgSrv)) && WebAuth.serverPort(cfgSrv) == mockPort[0],
                 "active server resolved via ListServers/Test (first server from config)");
+        check("server".equals(WebAuth.currentMode()), "currentMode server after resolution");
+        check(WebAuth.modeTitle().indexOf("сервер приложений") > 0, "modeTitle shows server mode");
         WebAuth.AuthResult via = WebAuth.login("Прокофьев Д.В.", "parolOK", "10.9.9.9");
         check(via.ok && "server".equals(via.mode) && "Оператор".equals(via.role) && !via.admin,
                 "login via resolved server ok (mode=server)");
@@ -323,6 +327,47 @@ public class WebAuthTest {
         check(!viaOff.ok && viaOff.error.indexOf("WebAuthViaServer:0") > 0,
                 "deny names WebAuthViaServer:0 as the reason");
         mock.stop(0);
+
+        // --- страницы web не блокируются на выборе активного сервера (2026-12-25):
+        // на машине разработчика серверы приложений из Sync.config недоступны
+        // (MES1:8080 за firewall) — страница входа при каждом GET /login
+        // синхронно ждала сетевые таймауты Connection.TestServers. Рендер
+        // (modeTitle/modeTitleEn/currentMode/loginPage) использует ТЕКУЩЕЕ
+        // состояние (serverHostCurrent), выбор сервера — только фоном при
+        // старте web (startResolveAsync) и в потоке входа. Серверы ниже —
+        // «чёрные дыры» (SYN тонет): если рендер вновь начнёт выбирать
+        // сервер, лимит 5 с поймает регресс на любой сетевой конфигурации.
+        java.util.LinkedHashMap cfgBlackhole = new java.util.LinkedHashMap();
+        cfgBlackhole.put(WebAuth.FALLBACK_SERVER_HOST, "10.255.255.1");
+        cfgBlackhole.put(WebAuth.FALLBACK_SERVER_PORT, "8080");
+        cfgBlackhole.put(WebAuth.RESERVE_SERVER_HOST, "192.0.2.55");
+        cfgBlackhole.put(WebAuth.RESERVE_SERVER_PORT, "8080");
+        javasync2.OptionsSync.setConfig(cfgBlackhole);
+        javasync2.OptionsSync.setServer(null);
+        WebAuth.resetResolveState();
+        long tRender = System.currentTimeMillis();
+        check(WebAuth.modeTitle().indexOf("Локальные пользователи") >= 0,
+                "modeTitle shows local mode before server is selected");
+        check(System.currentTimeMillis() - tRender < 5000,
+                "modeTitle does not wait for server selection timeouts");
+        tRender = System.currentTimeMillis();
+        check(WebAuth.modeTitleEn().indexOf("local users") >= 0,
+                "modeTitleEn shows local mode without server selection");
+        check(System.currentTimeMillis() - tRender < 5000,
+                "modeTitleEn does not wait for server selection timeouts");
+        check(WebAuth.currentMode().equals("local"),
+                "currentMode is local while no server selected");
+        check(WebAuth.missingAuthKeysCurrentEn().indexOf("not selected yet") >= 0,
+                "missingAuthKeysCurrentEn explains unselected server without network");
+        tRender = System.currentTimeMillis();
+        String lpBlackhole = WebHandlers.loginPage(null, null);
+        check(lpBlackhole.indexOf("login-card") >= 0
+                && System.currentTimeMillis() - tRender < 5000,
+                "login page renders fast on unreachable application servers");
+        check(lpBlackhole.indexOf("Локальные пользователи") >= 0,
+                "login page shows local users note before server is selected");
+        javasync2.OptionsSync.setConfig(null);
+        WebAuth.resetResolveState();
 
         System.out.println(failed == 0 ? "WEBAUTH TESTS PASSED" : ("WEBAUTH TESTS FAILED: " + failed));
         System.exit(failed == 0 ? 0 : 1);

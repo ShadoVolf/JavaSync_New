@@ -836,8 +836,13 @@ public class WebHandlers {
     // ------------------------------------------------------------- /login
 
     static String loginPage(String error, String next) {
+        // По ТЕКУЩЕМУ состоянию (serverHostCurrent), без сетевого выбора:
+        // страница входа открывается мгновенно, даже если серверы приложений
+        // из Sync.config недоступны (запуск в IDE, сбой сети) — раньше здесь
+        // был serverHost(), и каждый GET /login синхронно ждал таймауты
+        // Connection.TestServers (2026-12-25)
         String modeNote = WebAuth.viaServerEnabled()
-                && WebAuth.serverHost(javasync2.OptionsSync.getConfig()).length() > 0
+                && WebAuth.serverHostCurrent().length() > 0
                 ? "Вход по учётным записям сервера приложений (таблица «пользователи»)"
                 : "Локальные пользователи: " + WebAuth.localLoginsTitle();
         String body = "<div class=\"login-card\">"
