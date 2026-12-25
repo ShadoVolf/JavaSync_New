@@ -346,10 +346,13 @@ private void ChangeServer(){
                   + " (serial " + Serial + ", IP " + getIPLocal() + ")");
           OptionsSync.setStatusID("Work");
         }
-      else 
-      {
-        //Сервер недоступен. Сначала пытаемся восстановить регистрацию из локального
-        //JSON файла настроек, повторную регистрацию выполняем только если файла нет
+      else
+        {
+        //Сервер не ответил ИЛИ программа с этим IP+Serial не зарегистрирована
+        //(сервер возвращает пустую строку - например, после смены IP адресом
+        //установки: getProgramID на сервере пишет в ErrorLog и отвечает null
+        //ТОЛЬКО при исключении БД; пустой ID = нет регистрации). Пробуем
+        //восстановить из локального файла, затем регистрируемся заново.
         String SavedID=LocalRegSettings.getValue(LocalRegSettings.KEY_ID);
         HashMap SavedOptions=LocalRegSettings.getOptions();
         if (SavedID!=null && SavedID.length()>0){
@@ -367,9 +370,11 @@ private void ChangeServer(){
             ClassConstants.set_ID(ID);
             return ID;
         }
-        //Локальных настроек нет - выполняем регистрацию на сервере
-        //(RegProgramID: серийный номер + IP установки)
-        temp.put("Serial", Serial);
+         //Локальных настроек нет - выполняем регистрацию на сервере
+         //(RegProgramID: серийный номер + IP установки). Регистрация при
+         //зависшем сервере не висит: Send.Data завершается по таймауту
+         //(Servers.Apps.Connect: 15 с соединение / 120 с чтение).
+         temp.put("Serial", Serial);
          System.out.println("[getID] Program not registered - registering on server "
                  + ServerIP + ":" + ServerPort + " (serial " + Serial + ", IP " + getIPLocal() + ")");
          web.WebServer.STATUS.log("INFO", "Регистрация программы на сервере " + ServerIP + ":" + ServerPort
@@ -398,7 +403,12 @@ private void ChangeServer(){
            return "";
          }
            try {
-               Thread.sleep(5000);
+               //Пауза перед загрузкой опций новой регистрации: раньше
+               //безусловные 5 с держали старт; теперь короткая (1 с) -
+               //серверу нужно завершить вставку строки регистрации и
+               //опций (createProgramOptions), 1 с достаточно, а таймауты
+               //Send.Data гарантируют завершение при зависшем сервере
+               Thread.sleep(1000);
            } catch (InterruptedException ex) {
                Logger.getLogger(utyl.class.getName()).log(Level.SEVERE, null, ex);
            }

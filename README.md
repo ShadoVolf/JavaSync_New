@@ -291,6 +291,49 @@ WebLocalPassword:admin      # его пароль (пустой ключ -> вс
 какой сервер опрошен, с каким серийным номером и IP установки, что ответил
 сервер, зарегистрирована ли программа.
 
+### Таймауты обмена с сервером (регистрация по новому IP)
+
+ПОВОД: после смены IP адресов установок (новая сеть) клиенты «зависали» при
+запуске/регистрации. Причина — в `lib/ConnectUtils.jar` (сборка 2024 г.),
+через который идут ВСЕ обмены с сервером (`Send.Data`: getProgramID,
+RegProgramID, LoadOptions, Log_Servlet/ErrorLog_Servlet, ListServers,
+TestServer): `URLConnection` открывался **без таймаутов**
+(`setConnectTimeout`/`setReadTimeout` отсутствовали в байткоде). Любой
+зависший сервер (полуоткрытое TCP-соединение, зависший поток Tomcat,
+firewall, молча отбрасывающий пакеты) держал поток клиента **вечно** —
+ни исключения, ни сообщения в логе; вдобавок `Send.Data` не делал
+`flush()` тела запроса и глотал все исключения пустыми catch.
+
+ИСПРАВЛЕНИЕ (ветка `fix/registration-new-ip-timeouts`): пакеты
+`Servers.Apps` и `Options` из ConnectUtils.jar, реально используемые
+клиентом, реимплементированы исходниками в `src/`:
+
+- `src/Servers/Apps/Connect.java` — `setConnectTimeout(15 с)` +
+  `setReadTimeout(120 с)` (переопределяются системными свойствами
+  `appserver.connectTimeout` / `appserver.readTimeout`, мс);
+- `src/Servers/Apps/Send.java` — `flush()`+`close()` запроса до чтения
+  ответа, закрытие потоков в finally, диагностика ошибок в stderr
+  (`[ConnectUtils] IO error calling <servlet> @ <host>:<port> …`);
+- `src/Servers/Apps/Operations.java` — `testServer`/`testServerList` не
+  падают NPE на строке ServerList с пустым IP/Port (сервер считается
+  недоступным);
+- `src/Options/Operation.java`, `src/Options/ServerList.java` — защита от
+  карт серверов без IP/Port и ещё не инициализированных списков.
+
+Сигнатуры методов повторяют декомпилированный оригинал, остальной код
+клиента не меняется. При сборке классы из `build/classes` идут в classpath
+раньше `lib/ConnectUtils.jar`, поэтому берутся локальные версии.
+
+Дополнительно в `utyl.getID()`: пауза после регистрации сокращена с 5 с до
+1 с (время старта при новом IP), комментарий о том, что при пустом ответе
+сервера (нет регистрации / сбой БД) клиент восстанавливает ID из
+`RegSettings.json` и повторяет регистрацию только при его отсутствии.
+
+Серверная часть того же исправления — репозиторий Main, ветка
+`fix/registration-new-ip-server-hang` (синхронные SMTP-письма из
+HTTP-запросов регистрации убраны из горячего пути: именно они исчерпывали
+пул воркеров Tomcat при массовом приходе установок с новыми IP).
+
 ## Страницы
 
 | Страница | Содержимое |
