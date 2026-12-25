@@ -102,6 +102,19 @@ public class WebSmokeTest {
         String log = get(base + "/log", cookie);
         check(log.contains("smoke test line"), "log page has event");
 
+        // 9a. «Файлы набора» (/setupfiles): страница рендерится; в стенде
+        //     нет ни выбранного сервера, ни кэша машины — страница честно
+        //     сообщает о недоступности данных; POST /setupfiles/write
+        //     администратору возвращает редирект с сообщением об ошибке
+        //     (кэш машины пуст), а не 500
+        String setupPage = get(base + "/setupfiles", cookie);
+        check(setupPage.contains("Файлы набора"), "setupfiles page renders");
+        check(setupPage.contains("Сервер приложений не выбран") || setupPage.contains("кэш машины пуст"),
+                "setupfiles page explains missing context");
+        String[] setupWrite = postFormLocation(base + "/setupfiles/write", new LinkedHashMap<String, String>(), cookie);
+        check(setupWrite[0].equals("302") && setupWrite[1].contains("/setupfiles?err="),
+                "setupfiles write redirects with error (no machine cache)");
+
         // 10. css доступен и без сессии (страница входа со стилями)
         //     и с правильным MIME text/css (иначе Chrome блокирует стили)
         String[] cssResp = getWithContentType(base + "/static/style.css", null);

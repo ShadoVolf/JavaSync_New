@@ -228,6 +228,27 @@ public class WebRoutes {
                 } else {
                     redirect(t, "/files?upmsg=" + urlEncode(r[1]));
                 }
+            } else if (path.equals("/setupfiles")) {
+                //Страница «Файлы набора»: строки набора файлов установки на
+                //сервере (все Status) + принудительная запись на диск ПК;
+                //сессия уже проверена выше
+                Map<String, String> q = query(t);
+                html(t, WebSetupFiles.page(user, WebSessions.isAdmin(token(t)), q.get("msg"), q.get("err")));
+            } else if (path.equals("/setupfiles/write")) {
+                //Принудительная запись файлов набора на диск ПК (все или
+                //выбранные) — только Администратору; результат — на странице
+                if (!"POST".equals(t.getRequestMethod())) {
+                    redirect(t, "/setupfiles");
+                    return;
+                }
+                if (!WebSessions.isAdmin(token(t))) {
+                    out(t, 403, "text/plain; charset=utf-8",
+                            "Запись файлов набора на ПК доступна только Администратору".getBytes("UTF-8"));
+                    return;
+                }
+                Map<String, String> form = WebServer.readForm(t);
+                String[] r = WebSetupFiles.write(user, form);
+                redirect(t, "/setupfiles?" + ("1".equals(r[0]) ? "msg=" : "err=") + urlEncode(r[1]));
             } else if (path.equals("/config")) {
                 html(t, WebHandlers.configPage(user));
             } else if (path.equals("/log")) {

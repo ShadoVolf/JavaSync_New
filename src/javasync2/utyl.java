@@ -825,8 +825,10 @@ private void ChangeServer(){
      return resolveSetupType(temp.get("Setup_Type"), temp.get("Type"));
  }
 
- /** Резолв кода набора Setup-файлов: setupType ?? machineType (см. getSetupType). */
- static String resolveSetupType(Object setupType, Object machineType){
+ /** Резолв кода набора Setup-файлов: setupType ?? machineType (см. getSetupType).
+  *  Public: код набора для web-страницы «Файлы набора» (web.WebSetupFiles)
+  *  из кэша машины, без сетевых вызовов. */
+ public static String resolveSetupType(Object setupType, Object machineType){
      if (setupType != null && setupType.toString().trim().length() > 0
              && !setupType.toString().trim().equals("null")) {
          return setupType.toString().trim();
@@ -907,21 +909,55 @@ private void ChangeServer(){
       return dir + File.separator + name;
   }
  
-   private  String createPath(HashMap data,String Path){
+   /**
+    * Полный путь сохранения файла набора: корень + под-папки из Path строки
+    * набора. «...» (пусто/NULL) — файл в корне набора. Под-папки бывают
+    * вложенными («Sub1\Sub2»); «/» в Path (строки, вставленные в БД вручную)
+    * приводится к разделителю ОС. Каталог создаётся (mkdirs). Раньше путь
+    * строился жёстким "\", NULL Path ронял NPE и каталоги под-папок могли
+    * не создаться — файл набора с под-папками не записывался на диск.
+    */
+   private static String createPath(HashMap data,String Path){
         String result = "";
         StringBuilder builder = new StringBuilder();
-        builder.append(Path);
-        if (!data.get("Path").equals("...")){
-            builder.append("\\").append(data.get("Path").toString());
+        if (Path != null){
+            builder.append(Path);
         }
-        File f= new File(builder.toString());
-        if (!f.exists()){
-            f.mkdirs();
+        Object rowPath = data.get("Path");
+        if (rowPath != null){
+            //под-папки: «/» и «\» приводятся к разделителю ОС (пути в БД
+            //писались по-виндовому; только в Path строки, корень не трогаем)
+            String sub = rowPath.toString().replace('/', File.separatorChar)
+                    .replace('\\', File.separatorChar).trim();
+            if (sub.length() > 0 && !sub.equals("...")){
+                if (builder.length() > 0){
+                    char last = builder.charAt(builder.length() - 1);
+                    if (last != '/' && last != '\\'){
+                        builder.append(File.separator);
+                    }
+                }
+                builder.append(sub);
+            }
         }
-        builder.append("\\").append(data.get("FileName").toString());
+        if (builder.length() > 0){
+            File f= new File(builder.toString());
+            if (!f.exists() && !f.mkdirs() && !f.exists()){
+                //mkdirs не сработал (нет прав/путь занят): открытие
+                //FileOutputStream даст FileNotFoundException, но причину
+                //(каталог не создан) фиксируем сразу и по имени каталога
+                System.err.println("[utyl.createPath] mkdirs failed: " + builder.toString());
+            }
+        }
+        builder.append(File.separator).append(data.get("FileName").toString());
         result=builder.toString();
         return result;
     }
+
+  /** Полный путь сохранения файла набора (для web-страницы «Файлы набора»:
+   *  после saveToDisk проверяется существование файла). См. createPath. */
+  public static String setupSavePath(HashMap file,String Path){
+      return createPath(file, Path);
+  }
     public   boolean  deleteFile(String fileName){
           boolean f1= false;
          File f = new File(fileName);

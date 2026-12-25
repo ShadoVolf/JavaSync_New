@@ -222,6 +222,13 @@ private int time;
                             //роняла saveToDisk NPE и отменяла остаток раздела
                             if (newFile.get("File")!=null){
                                 u.saveToDisk(newFile, path);
+                                setupLog("Send_Setup_File: обновление " + f1.get("File")
+                                        + " → " + ((byte[])newFile.get("File")).length
+                                        + " байт, записан на диск");
+                            }
+                            else {
+                                setupLog("Send_Setup_File: обновление " + f1.get("File")
+                                        + " → файл не получен (строка набора без данных BLOB или пустой ответ)");
                             }
                         }
                         fa=null;
@@ -249,6 +256,31 @@ private int time;
             usl.put("Sort", "0");
             Vector S_Table = new Vector();
             S_Table=GetSetupTable(usl);
+            if (S_Table.size()==0){
+                //Строгий запрос (M_Type+FileType+Status='3') пуст — а набор в
+                //БД есть («в основной таблице файлы есть, на диск не пишутся»).
+                //FileType — код МАСКИ этого клиента (get_File_Type); строки,
+                //вставленные в набор вручную или выгруженные с другой маской,
+                //под него не попадают. Повтор БЕЗ фильтра FileType: набор
+                //определяется КОДОМ (M_Type=Setup_ID), конкретные файлы и так
+                //сопоставляются по FileName+Path+MD5 (missingServerFiles)
+                HashMap uslAll = new HashMap();
+                uslAll.put("M_Type", Setup_ID);
+                uslAll.put("Status", "3");
+                uslAll.put("Sort", "0");
+                S_Table=GetSetupTable(uslAll);
+                if (S_Table.size()>0){
+                    setupLog("Restore_Setup: строгий запрос (FileType=" + fileType
+                            + ") не дал строк, без FileType найдено " + S_Table.size()
+                            + " — код FileType строк набора не совпадает с кодом маски; набор докачивается без фильтра FileType");
+                    web.WebServer.STATUS.log("WARN",
+                            "Файлы набора " + Setup_ID + ": выборка по FileType=" + fileType
+                                    + " не дала строк, набор докачивается без фильтра FileType ("
+                                    + S_Table.size() + " строк) — коды типа файла строк набора не совпадают с кодом маски (страница «Файлы набора»)",
+                            "Setup set " + Setup_ID + ": FileType=" + fileType + " filter returned no rows, set is restored without FileType filter ("
+                                    + S_Table.size() + " rows) — row FileType codes do not match mask code");
+                }
+            }
             if (S_Table.size()>0){
                //локальный набор: обычный поиск по диску, БЕЗ сравнения на
                //сервере (раньше fd строился вторым вызовом testFiles — при
@@ -267,6 +299,9 @@ private int time;
                    fd=new Vector();
                }
                Vector missing = missingServerFiles(S_Table, fd);
+               setupLog("Restore_Setup: набор " + Setup_ID + " — строк набора "
+                       + S_Table.size() + ", на ПК есть " + fd.size()
+                       + ", недостающих " + missing.size());
                int restored=0;
                for (Iterator it = missing.iterator(); it.hasNext();) {
                     HashMap miss = (HashMap)it.next();
@@ -284,6 +319,15 @@ private int time;
                         utyl u = new utyl();
                         u.saveToDisk(updFile, path);
                         restored++;
+                        setupLog("Send_Setup_File: " + miss.get("FileName")
+                                + " (Path=" + miss.get("Path") + ", ID=" + miss.get("ID")
+                                + ") → " + ((byte[])updFile.get("File")).length
+                                + " байт, записан на диск");
+                    }
+                    else {
+                        setupLog("Send_Setup_File: ID=" + miss.get("ID")
+                                + " (" + miss.get("FileName") + ") → файл не получен"
+                                + (updFile.size()>0 ? " (строка набора без данных BLOB)" : " (пустой ответ сервера)"));
                     }
                 }
                if (restored>0){
@@ -368,7 +412,11 @@ private int time;
         if (result==null){
             result= new Vector();
         }
-        
+        setupLog("TestSetupFilesServlet: отправлено " + files.size()
+                + " локальных файл(ов) → сравнение вернуло " + result.size()
+                + (result.size()==0 && files.size()>0
+                    ? " (сервер не ответил — сравнение недоступно, выгрузка отменяется)"
+                    : ""));
         return result;
     }
     private boolean SyncSetupFiles(){
@@ -380,6 +428,7 @@ private int time;
             res=g.toString();
         }
         f = res.equals("True");
+        setupLog("Sync_Setup_Files_Servlet (перенос staging в основную таблицу по команде) → " + res);
         return f;
     }
     private boolean WriteFiles(Vector data){
@@ -391,6 +440,7 @@ private int time;
             res=g.toString();
         }
         f = res.equals("True");
+        setupLog("Write_Setup_Files_Servlet: выгрузка " + data.size() + " файл(ов) → " + res);
         return f;
     }
    
@@ -402,6 +452,53 @@ private int time;
           }
         return data;
     }
+    /**
+     * Подробный лог запросов синхронизации файлов настройки: параметры и
+     * результат КАЖДОГО запроса к серверу (маска → код типа, счётчики
+     * сравнения, параметры выборки набора, скачивание файла) пишутся в
+     * полный журнал web (страница /log при включённом «полном журнале»)
+     * и в консоль. Диагностика «в базе файлы есть, на диск не пишются»:
+     * сразу видно, какой запрос и какой фильтр (код набора/Status/FileType)
+     * вернул 0 строк.
+     */
+    private void setupLog(String message){
+        web.WebServer.STATUS.logVerbose("SETUP", message);
+    }
+
+    /**
+     * ВСЕ строки набора сервера по коду набора — БЕЗ фильтров Status и
+     * FileType (для web-страницы «Файлы набора», web.WebSetupFiles): страница
+     * показывает и неактивные строки (Status &lt;&gt; '3'), которые
+     * автоскачивание не затрагивает, и строки с чужим кодом FileType.
+     */
+    public static Vector listServerSet(String server,int port,String setupId){
+        HashMap usl = new HashMap();
+        usl.put("M_Type", setupId);
+        usl.put("Sort", "0");
+        ServletCom t= new ServletCom("Get_Setup_Files_Table",server,port);
+        Vector res=(Vector)t.SendData(usl);
+        if (res==null){
+            res=new Vector();
+        }
+        return res;
+    }
+
+    /**
+     * Данные файла строки набора (Send_Setup_File по ID строки): HashMap
+     * {File — BLOB, FileName, Path}. Пустой HashMap — файла нет (строка без
+     * данных/нет связи).
+     */
+    public static HashMap downloadServerFile(String server,int port,String rowId){
+        HashMap usl = new HashMap();
+        usl.put("ID", rowId);
+        ServletCom t= new ServletCom("Send_Setup_File",server,port);
+        HashMap res=(HashMap)t.SendData(usl);
+        if (res==null){
+            res=new HashMap();
+        }
+        return res;
+    }
+
      private String Get_File_Type(String Filtr){
       ServletCom t= new ServletCom("get_File_Type",server,port);
        Object g=t.SendData(Filtr);
@@ -410,8 +507,12 @@ private int time;
            res=g.toString();
        }
        else {
+           //сервлет не ответил (маски нет в Files_Filtrs_Type/File_Types,
+           //ошибка БД): прежний fallback — код 1
            res="1";
        }
+      setupLog("get_File_Type: маска \"" + Filtr + "\" → код " + res
+              + (g == null ? " (сервер не ответил — fallback 1)" : ""));
         return res;
     }
      private HashMap GetFile(HashMap usl){
@@ -428,7 +529,14 @@ private int time;
         if (res==null){
             res=new Vector();
         }
-        return res; 
+        setupLog("Get_Setup_Files_Table: M_Type=" + usl.get("M_Type")
+                + (usl.get("FileType") != null ? ", FileType=" + usl.get("FileType") : "")
+                + (usl.get("Status") != null ? ", Status=" + usl.get("Status") : "")
+                + " → строк: " + res.size()
+                + (res.size()==0
+                    ? " — скачивать нечего (код набора/Status='3'/FileType строк набора — см. страницу «Файлы набора»)"
+                    : ""));
+        return res;
      }
       private Vector GetCallFiles(){
         ServletCom t= new ServletCom("GetCalFilesNames",server,port);

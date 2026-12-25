@@ -40,14 +40,35 @@ public class FilesRead {
         System.gc();
         return data;
     }
+        /**
+         * Полный путь локального файла выгрузки: корень + под-папки Path.
+         * «...» (пусто/NULL) — файл в корне каталога набора; под-папки бывают
+         * вложенными («Sub1\Sub2»). Путь строится с разделителем текущей ОС:
+         * раньше был жёсткий "\" — на не-Windows путь превращался в имя файла.
+         */
         public  String createPath(HashMap data){
         String result = "";
         StringBuilder builder = new StringBuilder();
-        builder.append(Path);
-        if (!data.get("Path").equals("...")){
-            builder.append("\\").append(data.get("Path").toString());
+        if (Path != null){
+            builder.append(Path);
         }
-        builder.append("\\").append(data.get("File").toString());
+        Object rowPath = data.get("Path");
+        if (rowPath != null){
+            //под-папки: «/» и «\» приводятся к разделителю ОС (только в
+            //Path строки набора, корень не трогаем)
+            String sub = rowPath.toString().replace('/', File.separatorChar)
+                    .replace('\\', File.separatorChar).trim();
+            if (sub.length() > 0 && !sub.equals("...")){
+                if (builder.length() > 0){
+                    char last = builder.charAt(builder.length() - 1);
+                    if (last != '/' && last != '\\'){
+                        builder.append(File.separator);
+                    }
+                }
+                builder.append(sub);
+            }
+        }
+        builder.append(File.separator).append(data.get("File").toString());
         result=builder.toString();
         return result;
     }

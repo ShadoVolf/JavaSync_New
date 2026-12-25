@@ -39,6 +39,7 @@ public class WebHandlers {
                 + "<a href=\"/tts100\"" + ("tts100".equals(page) ? " class=\"active\"" : "") + ">TTS-100</a>"
                 + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
                 + "<a href=\"/files\"" + ("files".equals(page) ? " class=\"active\"" : "") + ">Файлы</a>"
+                + "<a href=\"/setupfiles\"" + ("setupfiles".equals(page) ? " class=\"active\"" : "") + ">Файлы набора</a>"
                 + "<a href=\"/settings\"" + ("settings".equals(page) ? " class=\"active\"" : "") + ">Настройки</a>"
                 + "<a href=\"/config\"" + ("config".equals(page) ? " class=\"active\"" : "") + ">Конфигурация</a>"
                 + "<a href=\"/log\"" + ("log".equals(page) ? " class=\"active\"" : "") + ">Журнал</a>"
