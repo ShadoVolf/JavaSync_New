@@ -50,6 +50,15 @@ public class LocalRegSettings {
     }
 
     /**
+     * Сбрасывает кэш прочитанного файла: следующий getValue/getOptions
+     * перечитает файл с диска. Нужен тестам, заменяющим файл несколько
+     * раз за один запуск JVM (сценарии «локальные настройки есть/нет»).
+     */
+    public static void resetCache() {
+        Cache = null;
+    }
+
+    /**
      * @return файл локальных настроек
      */
     public static File getFile() {

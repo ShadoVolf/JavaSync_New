@@ -365,8 +365,11 @@ private void ChangeServer(){
         if (SavedID!=null && SavedID.length()>0 && !serverAnswered){
             //Локальный ID используем ТОЛЬКО когда сервер недоступен: живой
             //сервер, ответивший «не зарегистрирован», авторитетен — смена IP
-            //по дизайну системы ведёт к НОВОЙ регистрации (RegProgramID
-            //создаёт на сервере опции из шаблона program_options_type).
+            //по дизайну системы ведёт к НОВОЙ регистрации (RegProgramID).
+            //При этом опции нового ID в БД перезаписываются ЛОКАЛЬНЫМИ
+            //настройками установки (см. ниже «ЛОКАЛЬНЫЕ НАСТРОЙКИ ИМЕЮТ
+            //ПРИОРИТЕТ НАД ШАБЛОНОМ») — шаблон program_options_type
+            //остаётся только для параметров, которых нет в локальном файле.
             //Раньше локальный ID применялся и при пустом ответе сервера:
             //установка со сменённым IP навсегда оставалась со «старым» ID,
             //записи шли в чужую строку Program_Options_ID.
@@ -450,6 +453,70 @@ private void ChangeServer(){
                Logger.getLogger(utyl.class.getName()).log(Level.SEVERE, null, ex);
            }
            utyl u = new utyl();
+         //ЛОКАЛЬНЫЕ НАСТРОЙКИ ИМЕЮТ ПРИОРИТЕТ НАД ШАБЛОНОМ. Сценарий:
+         //установка уже работала (настройки сохранены в RegSettings.json),
+         //затем сменился IP (новая сеть) - живой сервер отвечает «не
+         //зарегистрирован», RegProgramID создаёт НОВУЮ регистрацию, и её
+         //опции сервер заполняет ШАБЛОНОМ program_options_type. Раньше
+         //дальше выполнялся LoadOptions (шаблон), и локальный файл
+         //ЗАТИРАЛСЯ шаблонными значениями: все настроенные на установке
+         //параметры (каталоги, маски, периоды) сбрасывались к шаблонным,
+         //а в БД оставался шаблон. Теперь: проверяем локальные настройки
+         //(SavedOptions из RegSettings.json, прочитаны в начале getID);
+         //если они есть - записываем ИХ в БД нового ID (UpdateOptions)
+         //вместо шаблона, локальный файл сохраняем с ними же (новый ID +
+         //локальные опции), программа сразу работает с ними; затем
+         //запускается синхронизация (статус New -> SyncController.start).
+         if (SavedOptions!=null && SavedOptions.size()>0){
+             //Шаблон сервера - только фон: в БД сохраняются параметры,
+             //которых НЕТ в локальном файле (добавлены в шаблон позже);
+             //при совпадении ключей локальное значение перекрывает шаблон
+             HashMap Server_options = u.LoadOptions(ID);
+             HashMap merged = new HashMap();
+             if (Server_options!=null && Server_options.size()>0){
+                 merged.putAll(Server_options);
+             }
+             merged.putAll(SavedOptions);
+             ArrayList data = new ArrayList();
+             for (Object key: merged.keySet()){
+                 HashMap temp_data = new HashMap();
+                 temp_data.put("Parametr", key);
+                 temp_data.put("Value", merged.get(key));
+                 data.add(temp_data);
+             }
+             //Запись локальных настроек в БД нового ID ВМЕСТО шаблона
+             boolean dbUpdated = u.UpdateOptions(ID, data);
+             if (dbUpdated){
+                 System.out.println("[getID] Local settings ("+SavedOptions.size()
+                         +" params) written to DB instead of template, ID "+ID);
+                 web.WebServer.STATUS.log("INFO", "Локальные настройки установки ("
+                         + SavedOptions.size() + " параметров) записаны в БД вместо шаблона, ID " + ID,
+                         "Local settings (" + SavedOptions.size() + " params) written to DB instead of template, ID " + ID);
+                 u.SendLOG("Выполнена регистрация программы ID "+ID+" Серийный номер установки "+Serial+" IP "+getIPLocal()
+                         +". Локальные настройки ("+SavedOptions.size()+" параметров) записаны в БД вместо шаблона. Настройки сохранены локально в "+LocalRegSettings.FILE_NAME);
+             }
+             else {
+                 //UpdateOptions не прошёл (сеть/сбой сервера): локальные
+                 //настройки пишутся в RegPaths.info - при следующем запуске
+                 //(статус Work) существующий механизм JavaSync2.main донесёт
+                 //их до БД (UpdateOptions из RegPaths.info -> рестарт)
+                 CSV.write(data,"RegPaths.info");
+                 System.err.println("[getID] UpdateOptions failed - local settings saved to RegPaths.info, DB push deferred to next start, ID "+ID);
+                 web.WebServer.STATUS.log("WARN", "Локальные настройки не записаны в БД (сервер не принял UpdateOptions) - сохранены в RegPaths.info, будут записаны при следующем запуске, ID "+ID,
+                         "Local settings not written to DB (UpdateOptions failed) - saved to RegPaths.info, deferred to next start, ID "+ID);
+                 u.SendLOG("Выполнена регистрация программы ID "+ID+" Серийный номер установки "+Serial+" IP "+getIPLocal()
+                         +". Локальные настройки сохранены в RegPaths.info (сервер не принял обновление опций), будут записаны в БД при следующем запуске.");
+             }
+             //Программа сразу работает с локальными настройками (приоритет
+             //над шаблоном); локальный файл - с НОВЫМ ID и локальными опциями
+             ClassConstants.set_Options(merged);
+             JavaSync2.applyTimingFromOptions(merged);
+             LocalRegSettings.save(ID, Serial, getIPLocal(), "JavaSync2", merged);
+             System.out.println("Local settings (priority over template) saved to "+LocalRegSettings.FILE_NAME);
+         }
+         else {
+         //Локальных настроек нет (новая установка): опции новой
+         //регистрации - шаблон с сервера (прежнее поведение)
          HashMap Temp_options = u.LoadOptions(ID);
          if (Temp_options!=null && Temp_options.size()>0){
          ArrayList data = new ArrayList();
@@ -469,6 +536,7 @@ private void ChangeServer(){
          else {
              //Опции загрузить не удалось - сохраняем ID локально без опций
              LocalRegSettings.save(ID, Serial, getIPLocal(), "JavaSync2", null);
+         }
          }
          OptionsSync.setStatusID("New");   
       }
