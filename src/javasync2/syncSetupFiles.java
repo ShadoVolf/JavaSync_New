@@ -228,7 +228,10 @@ private int time;
                             }
                             else {
                                 setupLog("Send_Setup_File: обновление " + f1.get("File")
-                                        + " → файл не получен (строка набора без данных BLOB или пустой ответ)");
+                                        + " → файл не получен"
+                                        + (newFile.get("Error") != null
+                                            ? " — ОШИБКА СЕРВЕРА: " + newFile.get("Error")
+                                            : " (строка набора без данных BLOB или пустой ответ)"));
                             }
                         }
                         fa=null;
@@ -256,6 +259,13 @@ private int time;
             usl.put("Sort", "0");
             Vector S_Table = new Vector();
             S_Table=GetSetupTable(usl);
+            if (S_Table==null){
+                //сервер не ответил/вернул ошибку обработки (GetSetupTable
+                //записал причину в журнал): восстановление переносится на
+                //следующий цикл — НЕ то же самое, что «0 строк»
+                setupLog("Restore_Setup: набор " + Setup_ID + " не запрошен (ошибка сервера/нет связи)");
+                return;
+            }
             if (S_Table.size()==0){
                 //Строгий запрос (M_Type+FileType+Status='3') пуст — а набор в
                 //БД есть («в основной таблице файлы есть, на диск не пишутся»).
@@ -269,6 +279,10 @@ private int time;
                 uslAll.put("Status", "3");
                 uslAll.put("Sort", "0");
                 S_Table=GetSetupTable(uslAll);
+                if (S_Table==null){
+                    setupLog("Restore_Setup: повторный запрос набора " + Setup_ID + " не выполнен (ошибка сервера/нет связи)");
+                    return;
+                }
                 if (S_Table.size()>0){
                     setupLog("Restore_Setup: строгий запрос (FileType=" + fileType
                             + ") не дал строк, без FileType найдено " + S_Table.size()
@@ -327,7 +341,9 @@ private int time;
                     else {
                         setupLog("Send_Setup_File: ID=" + miss.get("ID")
                                 + " (" + miss.get("FileName") + ") → файл не получен"
-                                + (updFile.size()>0 ? " (строка набора без данных BLOB)" : " (пустой ответ сервера)"));
+                                + (updFile.get("Error") != null
+                                    ? " — ОШИБКА СЕРВЕРА: " + updFile.get("Error")
+                                    : updFile.size()>0 ? " (строка набора без данных BLOB)" : " (пустой ответ сервера)"));
                     }
                 }
                if (restored>0){
@@ -406,17 +422,27 @@ private int time;
     }
 
     private Vector testFiles(Vector files){
-        Vector result;
         ServletCom t= new ServletCom("TestSetupFilesServlet",server,port);
-        result=(Vector)t.SendData(files);
-        if (result==null){
-            result= new Vector();
+        Object g=t.SendDataRead(files);
+        Vector result;
+        if (g instanceof Vector){
+            result=(Vector)g;
+            setupLog("TestSetupFilesServlet: отправлено " + files.size()
+                    + " локальных файл(ов) → сравнение вернуло " + result.size());
         }
-        setupLog("TestSetupFilesServlet: отправлено " + files.size()
-                + " локальных файл(ов) → сравнение вернуло " + result.size()
-                + (result.size()==0 && files.size()>0
-                    ? " (сервер не ответил — сравнение недоступно, выгрузка отменяется)"
-                    : ""));
+        else if (g instanceof String){
+            //сервер вернул маркер ошибки обработки (раньше — пустой ответ)
+            result= new Vector();
+            setupLog("TestSetupFilesServlet: отправлено " + files.size()
+                    + " локальных файл(ов) — ОШИБКА СЕРВЕРА: " + g.toString().substring(6)
+                    + " — сравнение недоступно, выгрузка отменяется");
+        }
+        else {
+            result= new Vector();
+            setupLog("TestSetupFilesServlet: отправлено " + files.size()
+                    + " локальных файл(ов) — сервер не ответил даже на повтор"
+                    + " — сравнение недоступно, выгрузка отменяется");
+        }
         return result;
     }
     private boolean SyncSetupFiles(){
@@ -428,7 +454,8 @@ private int time;
             res=g.toString();
         }
         f = res.equals("True");
-        setupLog("Sync_Setup_Files_Servlet (перенос staging в основную таблицу по команде) → " + res);
+        setupLog("Sync_Setup_Files_Servlet (перенос staging в основную таблицу по команде) → "
+                + (res.startsWith("ERROR:") ? "ОШИБКА СЕРВЕРА: " + res.substring(6) : res));
         return f;
     }
     private boolean WriteFiles(Vector data){
@@ -440,7 +467,8 @@ private int time;
             res=g.toString();
         }
         f = res.equals("True");
-        setupLog("Write_Setup_Files_Servlet: выгрузка " + data.size() + " файл(ов) → " + res);
+        setupLog("Write_Setup_Files_Servlet: выгрузка " + data.size() + " файл(ов) → "
+                + (res.startsWith("ERROR:") ? "ОШИБКА СЕРВЕРА: " + res.substring(6) : res));
         return f;
     }
    
@@ -470,68 +498,102 @@ private int time;
      * FileType (для web-страницы «Файлы набора», web.WebSetupFiles): страница
      * показывает и неактивные строки (Status &lt;&gt; '3'), которые
      * автоскачивание не затрагивает, и строки с чужим кодом FileType.
+     *
+     * @return строки набора; null — сервер не ответил или вернул ошибку
+     * обработки (вызывающий код показывает причину, а не пустой список)
      */
     public static Vector listServerSet(String server,int port,String setupId){
         HashMap usl = new HashMap();
         usl.put("M_Type", setupId);
         usl.put("Sort", "0");
         ServletCom t= new ServletCom("Get_Setup_Files_Table",server,port);
-        Vector res=(Vector)t.SendData(usl);
-        if (res==null){
-            res=new Vector();
+        Object g=t.SendDataRead(usl);
+        if (g instanceof Vector){
+            return (Vector)g;
         }
-        return res;
+        if (g instanceof String){
+            System.err.println("[syncSetupFiles] Get_Setup_Files_Table — ОШИБКА СЕРВЕРА: "
+                    + g.toString().substring(6));
+        }
+        return null;
     }
 
     /**
      * Данные файла строки набора (Send_Setup_File по ID строки): HashMap
      * {File — BLOB, FileName, Path}. Пустой HashMap — файла нет (строка без
-     * данных/нет связи).
+     * данных/нет связи); ключ "Error" — явная ошибка обработки сервером.
      */
     public static HashMap downloadServerFile(String server,int port,String rowId){
         HashMap usl = new HashMap();
         usl.put("ID", rowId);
         ServletCom t= new ServletCom("Send_Setup_File",server,port);
-        HashMap res=(HashMap)t.SendData(usl);
-        if (res==null){
-            res=new HashMap();
+        Object g=t.SendDataRead(usl);
+        if (g instanceof HashMap){
+            return (HashMap)g;
+        }
+        HashMap res= new HashMap();
+        if (g instanceof String){
+            res.put("Error", g.toString().substring(6));
         }
         return res;
     }
 
      private String Get_File_Type(String Filtr){
       ServletCom t= new ServletCom("get_File_Type",server,port);
-       Object g=t.SendData(Filtr);
+       Object g=t.SendDataRead(Filtr);
        String res="";
-       if (g!=null){
-           res=g.toString();
-       }
-       else {
-           //сервлет не ответил (маски нет в Files_Filtrs_Type/File_Types,
-           //ошибка БД): прежний fallback — код 1
+       if (g==null){
+           //сервер не ответил даже на повтор: прежний fallback — код 1
+           setupLog("get_File_Type: маска \"" + Filtr + "\" — сервер не ответил (дважды), fallback код 1");
            res="1";
        }
-      setupLog("get_File_Type: маска \"" + Filtr + "\" → код " + res
-              + (g == null ? " (сервер не ответил — fallback 1)" : ""));
+       else if (g.toString().startsWith("ERROR:")){
+           //сервер вернул ЯВНУЮ ошибку обработки (раньше приходил пустой
+           //ответ и причина была неизвестна): код типа не получен —
+           //fallback 1, причина видна в журнале
+           setupLog("get_File_Type: маска \"" + Filtr + "\" — ОШИБКА СЕРВЕРА: "
+                   + g.toString().substring(6) + " — fallback код 1");
+           res="1";
+       }
+       else {
+           res=g.toString();
+           setupLog("get_File_Type: маска \"" + Filtr + "\" → код " + res);
+       }
         return res;
     }
      private HashMap GetFile(HashMap usl){
        ServletCom t= new ServletCom("Send_Setup_File",server,port);
-        HashMap res=(HashMap)t.SendData(usl);
-        if (res==null){
-            res= new HashMap();
+        Object g=t.SendDataRead(usl);
+        if (g instanceof HashMap){
+            return (HashMap)g;
+        }
+        HashMap res= new HashMap();
+        if (g instanceof String){
+            //сервер вернул маркер ошибки обработки (раньше — пустой ответ);
+            //сохраняем текст ошибки для журнала вызывающего кода
+            res.put("Error", g.toString().substring(6));
         }
         return res;
      }
      private Vector GetSetupTable(HashMap usl){
         ServletCom t= new ServletCom("Get_Setup_Files_Table",server,port);
-        Vector res=(Vector)t.SendData(usl);
-        if (res==null){
-            res=new Vector();
-        }
-        setupLog("Get_Setup_Files_Table: M_Type=" + usl.get("M_Type")
+        String params = "M_Type=" + usl.get("M_Type")
                 + (usl.get("FileType") != null ? ", FileType=" + usl.get("FileType") : "")
-                + (usl.get("Status") != null ? ", Status=" + usl.get("Status") : "")
+                + (usl.get("Status") != null ? ", Status=" + usl.get("Status") : "");
+        Object g=t.SendDataRead(usl);
+        if (g==null){
+            setupLog("Get_Setup_Files_Table: " + params
+                    + " — сервер не ответил даже на повтор, набор не запрашивается");
+            return null;
+        }
+        if (g instanceof String){
+            setupLog("Get_Setup_Files_Table: " + params
+                    + " — ОШИБКА СЕРВЕРА: " + g.toString().substring(6)
+                    + " — набор не запрашивается");
+            return null;
+        }
+        Vector res=(Vector)g;
+        setupLog("Get_Setup_Files_Table: " + params
                 + " → строк: " + res.size()
                 + (res.size()==0
                     ? " — скачивать нечего (код набора/Status='3'/FileType строк набора — см. страницу «Файлы набора»)"
@@ -540,11 +602,18 @@ private int time;
      }
       private Vector GetCallFiles(){
         ServletCom t= new ServletCom("GetCalFilesNames",server,port);
-        Vector res=(Vector)t.SendData(M_ID);
-         if (res==null){
-            res=new Vector();
+        Vector res= new Vector();
+        Object g=t.SendData(M_ID);
+        if (g instanceof Vector){
+            res=(Vector)g;
         }
-        return res; 
+        else if (g instanceof String){
+            //маркер ошибки обработки от сервера (раньше — пустой ответ)
+            web.WebServer.STATUS.logThrottled("calfiles-error", "ERROR",
+                    "GetCalFilesNames: ОШИБКА СЕРВЕРА: " + g.toString().substring(6)
+                            + " — список файлов вызова недоступен");
+        }
+        return res;
      }
       private String UploadCallFiles(Vector filesdata){
           String res="";

@@ -149,8 +149,16 @@ public class WebSetupFiles {
         String ip = (String) srv[0];
         int port = ((Integer) srv[1]).intValue();
 
-        // строки набора: ВСЕ (без фильтров Status/FileType автоскачивания)
+        // строки набора: ВСЕ (без фильтров Status/FileType автоскачивания);
+        // null — сервер не ответил/вернул ошибку обработки (причина — в
+        // журнале ошибок сервера; на странице честно показываем это)
         Vector rows = syncSetupFiles.listServerSet(ip, port, setupId);
+        if (rows == null) {
+            body.append("<div class=\"alert alert-error\">Сервер не ответил или вернул ошибку"
+                    + " при чтении набора " + WebServer.esc(setupId)
+                    + " — подробности в журнале сервера (ErrorLog) и в журнале клиента (/log)</div>");
+            return WebHandlers.page("Файлы набора", "setupfiles", username, body.toString(), null);
+        }
 
         int active = 0, inactive = 0, noStatus = 0;
         for (Iterator it = rows.iterator(); it.hasNext();) {
@@ -270,6 +278,10 @@ public class WebSetupFiles {
         boolean all = "1".equals(form.get("all"));
         List<String> ids = selectedIds(form);
         Vector rows = syncSetupFiles.listServerSet(ip, port, setupId);
+        if (rows == null) {
+            return new String[]{"0", "Сервер не ответил или вернул ошибку при чтении набора "
+                    + setupId + " — подробности в журнале (/log) и в ErrorLog сервера"};
+        }
         Vector chosen = new Vector();
         for (Iterator it = rows.iterator(); it.hasNext();) {
             HashMap r = (HashMap) it.next();
@@ -316,7 +328,8 @@ public class WebSetupFiles {
                     }
                 } else {
                     empty++;
-                    failNames.append(name + " (нет данных) ");
+                    failNames.append(name + (data.get("Error") != null
+                            ? " (" + data.get("Error") + ") " : " (нет данных) "));
                     WebServer.STATUS.log("ERROR",
                             "Файлы набора: файл " + name + " (ID " + id
                                     + ") не получен с сервера (строка без данных BLOB или нет связи)",

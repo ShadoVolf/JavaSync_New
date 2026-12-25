@@ -665,6 +665,44 @@ staging в основную таблицу при этом работал (вы�
 `OptionsBackslashSelfTest`, `KH7700OcrSelfTest`, `TTSSelfTest`,
 `TTSChatThrottleSelfTest`, `WebAuthTest` — без изменений.
 
+### «Unexpected end of file from server»: keep-alive и явные ошибки сервера (2026-12-25, продолжение 3)
+
+Лог с установки 72739 (MES1) после выката новой сборки: `get_File_Type` и
+`Sync_Setup_Files_Servlet` отвечают, а `TestSetupFilesServlet` и
+`Get_Setup_Files_Table` умирают с `SocketException: Unexpected end of file
+from server` на разборе заголовков — **ни одного байта ответа** — и SETUP-лог
+честно показывает «строк: 0»/«сравнение вернуло 0» при живом сервере:
+файлы набора 27 по-прежнему не скачиваются, но теперь с точным диагнозом.
+Причины две (обе воспроизведены и проверены на реальном Tomcat 9):
+
+1. **Мёртвый keep-alive сокет** (клиентская сторона): старые JRE берут из
+   кэша соединений сокет, который сервер уже закрыл, и POST автоматически
+   НЕ повторяется — запрос умирает с нулём байтов. Соседние вызовы при этом
+   проходят (каждый `ServletCom` создаёт новый `URLConnection`, но нижележащий
+   кэш сокетов общий). Исправление: `http.keepAlive=false` в статическом
+   инициализаторе `ServletCom` — все запросы идут на свежем соединении
+   (переопределяется `System.setProperty("http.keepAlive", "true")` до
+   старта клиента). Читающие вызовы цикла файлов установки
+   (`get_File_Type`, `TestSetupFilesServlet`, `Get_Setup_Files_Table`,
+   `Send_Setup_File`) дополнительно повторяются ОДИН раз
+   (`ServletCom.SendDataRead`) с записью повтора в stderr; записывающие
+   вызовы не повторяются (возможен двойной перенос в staging).
+2. **Пустые catch в сервлетах сервера** (серверная сторона): исключение
+   исчезало бесследно — ни журнала, ни ответа. Исправление в репозитории
+   Main (ветка `fix/setup-files-table-fields`): сервлеты обмена файлами
+   настройки ловят `Throwable`, пишут причину в ErrorLog сервера и отдают
+   клиенту явный маркер `ERROR: <причина>`; клиент печатает его в
+   SETUP-лог («ОШИБКА СЕРВЕРА: ...»), `GetSetupTable` возвращает null
+   (ошибка) вместо пустого Vector («0 строк») — восстановление честно
+   переносится на следующий цикл вместо ложного «скачивать нечего».
+
+Проверка паттерна на Tomcat 9 + клиент того же вида: проглоченное
+исключение давало пустой ответ (EOF у клиента), исправленный — маркер
+`ERROR:...`, читаемый клиентом как обычный ответ. Регресс после правок:
+компиляция ECJ 1.6 чиста; `WebSetupFilesSelfTest`, `SetupFilesRestoreSelfTest`,
+`SetupTypeSelfTest`, `OptionsBackslashSelfTest`, `WebAuthTest` — OK;
+`WebSmokeTest` — 145 OK / 1 до-существующий FAIL (без изменений).
+
 ## Состав кода
 
 `src/web/`: `WebServer`, `WebRoutes`, `WebHandlers` (HTML), `WebAuth`

@@ -24,6 +24,20 @@ public class ServletCom {
     private final String Host;
     private final Integer Port;
 
+    static {
+        //Переиспользование keep-alive соединений на старых JRE даёт
+        //«SocketException: Unexpected end of file from server»: клиент берёт
+        //из кэша сокет, который сервер уже закрыл, и POST автоматически не
+        //повторяется — запрос умирает с НУЛЁМ байтов ответа (проявлялось как
+        //«TestSetupFilesServlet: сравнение вернуло 0» и «строк: 0» при живом
+        //сервере, тогда как соседние вызовы проходили). Все запросы идут на
+        //СВЕЖЕМ соединении; вернуть можно явно:
+        //System.setProperty("http.keepAlive", "true") до старта клиента
+        if (System.getProperty("http.keepAlive") == null) {
+            System.setProperty("http.keepAlive", "false");
+        }
+    }
+
     /** Connect timeout (ms). */
     private static final int CONNECT_TIMEOUT_MS = 15000;
     /** Read timeout (ms) — large files / slow DB. */
@@ -119,5 +133,31 @@ public class ServletCom {
             }
         }
         return result;
+    }
+
+    /**
+     * SendData с ОДНИМ автоматическим повтором — только для безопасных
+     * (только читающих) вызовов: обрыв соединения без ответа
+     * («Unexpected end of file from server») не должен оставлять цикл
+     * файлов установки без набора. Повтор идёт по свежему соединению
+     * (http.keepAlive=false). Записывающие вызовы (Write_Setup_Files,
+     * выгрузки) повтору не подлежат — возможен двойной перенос.
+     *
+     * @return ответ, либо null, если оба попытки не получили ответа
+     */
+    public Object SendDataRead(Object temp) {
+        Object res = SendData(temp);
+        if (res == null) {
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            System.err.println("[ServletCom] повтор читающего запроса " + servlet
+                    + " @ " + Host + ":" + Port + " — первый не получил ответа");
+            res = SendData(temp);
+        }
+        return res;
     }
 }
