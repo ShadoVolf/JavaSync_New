@@ -336,9 +336,17 @@ private void ChangeServer(){
       Object te = Send.Data(temp,"getProgramID", ServerIP, ServerPort);
       long dt = System.currentTimeMillis() - t0;
       JavaSync2.TimingLog("getProgramID (" + dt + " ms) → " + (te != null ? te.toString() : "null"));
-      if (te!=null)
+      //Пустой ответ сервера = IP+Serial НЕ ЗАРЕГИСТРИРОВАНЫ (новая установка
+      //или смена IP): сервер Main на getProgramID незарегистрированного
+      //адреса отвечает ПУСТОЙ СТРОКОЙ (фикс сервера: раньше при сбое БД
+      //соединение закрывалось без ответа — «Unexpected end of file»).
+      //Проверка «te != null» пропускала пустую строку как валидный ID:
+      //статус Work без регистрации, пустая таблица опций, NPE проверки
+      //обновления, вечный «Client is not registered» у сторожа автостарта.
+      boolean serverAnswered = (te != null);
+      if (serverAnswered && te.toString().trim().length() > 0)
         {
-          ID=te.toString();
+          ID=te.toString().trim();
           System.out.println("[getID] Server returned program ID " + ID);
           web.WebServer.STATUS.log("INFO", "ID программы получен от сервера: " + ID
                   + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")",
@@ -348,14 +356,20 @@ private void ChangeServer(){
         }
       else
         {
-        //Сервер не ответил ИЛИ программа с этим IP+Serial не зарегистрирована
-        //(сервер возвращает пустую строку - например, после смены IP адресом
-        //установки: getProgramID на сервере пишет в ErrorLog и отвечает null
-        //ТОЛЬКО при исключении БД; пустой ID = нет регистрации). Пробуем
-        //восстановить из локального файла, затем регистрируемся заново.
+        //Сервер НЕ ОТВЕТИЛ (null — сеть/зависший сервер) ИЛИ программа с
+        //этим IP+Serial не зарегистрирована (сервер ответил ПУСТОЙ строкой —
+        //например, после смены IP установки; пустой ID = нет регистрации).
+        //Пробуем восстановить из локального файла, затем регистрируемся заново.
         String SavedID=LocalRegSettings.getValue(LocalRegSettings.KEY_ID);
         HashMap SavedOptions=LocalRegSettings.getOptions();
-        if (SavedID!=null && SavedID.length()>0){
+        if (SavedID!=null && SavedID.length()>0 && !serverAnswered){
+            //Локальный ID используем ТОЛЬКО когда сервер недоступен: живой
+            //сервер, ответивший «не зарегистрирован», авторитетен — смена IP
+            //по дизайну системы ведёт к НОВОЙ регистрации (RegProgramID
+            //создаёт на сервере опции из шаблона program_options_type).
+            //Раньше локальный ID применялся и при пустом ответе сервера:
+            //установка со сменённым IP навсегда оставалась со «старым» ID,
+            //записи шли в чужую строку Program_Options_ID.
             ID=SavedID;
             if (SavedOptions!=null && SavedOptions.size()>0){
                 ClassConstants.set_Options(SavedOptions);
@@ -385,8 +399,13 @@ private void ChangeServer(){
          Object tt=Send.Data(temp,"RegProgramID", ServerIP, ServerPort);
          long dtReg = System.currentTimeMillis() - tReg;
          JavaSync2.TimingLog("RegProgramID (" + dtReg + " ms) → " + (tt != null ? tt.toString() : "null"));
-         if (tt!=null){
-           ID=tt.toString();
+         if (tt!=null && tt.toString().trim().length()>0){
+           ID=tt.toString().trim();
+           //Кэшируем ID ДО всего остального: ниже SendLOG (журнал о
+           //регистрации) сам вызывает getID() — без кэша каждый вызов
+           //заново проходил ветку регистрации (бесконечный цикл
+           //getProgramID → RegProgramID → LoadOptions → SendLOG → getID…)
+           ClassConstants.set_ID(ID);
            System.out.println("[getID] Program registered, ID " + ID);
            web.WebServer.STATUS.log("INFO", "Программа зарегистрирована на сервере, ID " + ID
                    + " (серийный номер " + Serial + ", IP " + getIPLocal() + ")",
@@ -394,8 +413,26 @@ private void ChangeServer(){
                    + " (serial " + Serial + ", IP " + getIPLocal() + ")");
          }
          else {
-           //Регистрация не удалась (сеть недоступна). Сообщения в БД не отправляем,
-           //чтобы не вызвать рекурсию getID -> SendError -> getID
+           //Регистрация не удалась (сеть недоступна ИЛИ сервер ответил
+           //пустым ID — сбой БД на его стороне: RegProgramID тоже отвечает
+           //пустой строкой при сбое). Пробуем локальный файл — установка
+           //продолжит работу со старым ID до восстановления сервера;
+           //сообщения в БД не отправляем (рекурсия getID -> SendError -> getID).
+           if (SavedID!=null && SavedID.length()>0){
+               ID=SavedID;
+               if (SavedOptions!=null && SavedOptions.size()>0){
+                   ClassConstants.set_Options(SavedOptions);
+               }
+               OptionsSync.setStatusID("Work");
+               System.err.println("[getID] Registration failed, ID restored from local file "
+                       +LocalRegSettings.FILE_NAME+" ID "+ID+" Serial "+Serial+" IP "+getIPLocal());
+               web.WebServer.STATUS.log("INFO", "Регистрация на сервере не удалась, ID программы "
+                       + ID + " восстановлен из локального " + LocalRegSettings.FILE_NAME,
+                       "Registration failed, program ID " + ID + " restored from local "
+                       + LocalRegSettings.FILE_NAME);
+               ClassConstants.set_ID(ID);
+               return ID;
+           }
            System.err.println("[getID] Registration error on server "+ServerIP+":"+ServerPort
                    +" IP "+getIPLocal()+" Serial "+Serial+". Local settings file "
                    +LocalRegSettings.FILE_NAME+" not found");
@@ -449,6 +486,11 @@ private void ChangeServer(){
    */
   public boolean UpdateOptions(String ID, ArrayList data){
       boolean result=  false;
+      if (ID==null || ID.trim().length()==0){
+          //Пустой ID: обновлять нечего (нет регистрации) — сервер с пустым
+          //ID «обновил» бы ноль строк и вернул бы статус True
+          return result;
+      }
       HashMap out = new HashMap();
       out.put("ID", ID);
       //Символы «\» в значениях настроек СЪЕДАЮТСЯ при сохранении: сервлет
@@ -647,15 +689,32 @@ private void ChangeServer(){
   public  HashMap LoadOptions(String ID){
       HashMap data;
       data = ClassConstants.get_Options();
+      if (ID==null || ID.trim().length()==0){
+          //Пустой ID (нет регистрации) — запрос опций бессмыслен: сервер
+          //читает Program_Options_Service по ID, пустой ID даёт ПУСТУЮ карту.
+          //Раньше пустая карта кэшировалась в ClassConstants навсегда: после
+          //успешной регистрации опции уже не перечитывались («Options Table»
+          //оставалась пустой до перезапуска программы).
+          JavaSync2.TimingLog("LoadOptions skipped: empty program ID");
+          return data;
+      }
       if (data==null){
           long t0 = System.currentTimeMillis();
           Object t=Send.Data(ID, "LoadOptions", ServerIP, ServerPort);
           long dt = System.currentTimeMillis() - t0;
           if (t!=null){
               data=(HashMap)t;
-              ClassConstants.set_Options(data);
-              // Применяем Timing_ON до печати, чтобы выключенный флаг сразу глушил лог
-              JavaSync2.applyTimingFromOptions(data);
+              //Пустой ответ сервера не кэшируем: у незарегистрированного ID
+              //(или при сбое сервера) LoadOptions отвечает пустой картой —
+              //кэш «заморозил» бы её до перезапуска, а регистрация дальше
+              //по потоку должна увидеть null и перечитать опции заново
+              if (data==null || data.isEmpty()){
+                  data = null;
+              } else {
+                  ClassConstants.set_Options(data);
+                  // Применяем Timing_ON до печати, чтобы выключенный флаг сразу глушил лог
+                  JavaSync2.applyTimingFromOptions(data);
+              }
           }
           JavaSync2.TimingLog("LoadOptions (" + dt + " ms) ID=" + ID + (t == null ? " → null" : " → OK"));
       } else {
@@ -671,12 +730,25 @@ private void ChangeServer(){
    */
   public HashMap ForceLoadOptions(String ID){
        HashMap data;
+      if (ID==null || ID.trim().length()==0){
+          //Пустой ID (нет регистрации): сервер вернёт пустую карту, а запись
+          //«null при ошибке» ниже уводила бы поток в SendError с рекурсией
+          //getID -> SendError -> getID (SendError требует ID программы)
+          JavaSync2.TimingLog("ForceLoadOptions skipped: empty program ID");
+          return ClassConstants.get_Options();
+      }
       long t0 = System.currentTimeMillis();
       Object t=Send.Data(ID, "LoadOptions", ServerIP, ServerPort);
       long dt = System.currentTimeMillis() - t0;
       if (t!=null){
           data=(HashMap)t;
-          ClassConstants.set_Options(data);
+          if (data==null || data.isEmpty()){
+              //Пустая карта = опций у ID нет (нет регистрации/сбой сервера):
+              //не кэшируем и не считаем ошибкой — оставляем прежние опции
+              data = ClassConstants.get_Options();
+          } else {
+              ClassConstants.set_Options(data);
+          }
           JavaSync2.applyTimingFromOptions(data);
       }
       else {

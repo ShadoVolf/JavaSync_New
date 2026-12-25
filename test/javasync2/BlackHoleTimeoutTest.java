@@ -13,9 +13,12 @@ import java.net.Socket;
  *  2. Проверяем Servers.Apps.Send.Data против чёрной дыры: с системным
  *     свойством appserver.readTimeout=3000 вызов обязан завершиться null
  *     примерно за 3 с (timeout), а не висеть.
- *  3. Проверяем приоритет классов: Send/Connect должны загрузиться ИЗ
- *     /tmp/js-classes (наши, с таймаутами), а не из lib/ConnectUtils.jar
- *     (старые). Проверка по CodeSource локального файла.
+ *  3. Проверяем приоритет классов: Send/Connect должны загрузиться НЕ из
+ *     lib/ConnectUtils.jar (старые, без таймаутов). Раньше наши классы
+ *     компилировались в /tmp/js-classes и шли в classpath раньше jar;
+ *     теперь функциональность ConnectUtils встроена в сам проект
+ *     (src/Servers/Apps, src/Options — jar удалён из сборки), и классы
+ *     загружаются из каталога сборки. Проверка по CodeSource: НЕ jar.
  *
  * Запуск: см. вывод PASS/FAIL, код возврата 0/1.
  */
@@ -52,7 +55,7 @@ public class BlackHoleTimeoutTest {
         String from = sendClass.getProtectionDomain().getCodeSource()
                 .getLocation().toString();
         System.out.println("[classpath] Servers.Apps.Send -> " + from);
-        boolean fromOurBuild = from.contains("js-classes");
+        boolean fromOurBuild = !from.contains("ConnectUtils.jar");
         System.out.println(fromOurBuild
                 ? "PASS: Send загружен из локальной сборки (наши таймауты)"
                 : "FAIL: Send загружен из " + from + " (ожидались js-classes)");

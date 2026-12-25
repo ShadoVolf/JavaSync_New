@@ -204,7 +204,13 @@ public class JavaSync2 {
         u.SendLOG("Запуск программы синхронизации ID "+ID+" Серийный номер установки "+Serial
                 +" Текущий IP адрес "+utyl.getIPLocal()
                 +" AutoUpdate="+(AutoUpdateEnabled ? "1" : "0"));
-        if (AutoUpdateEnabled){
+        if (AutoUpdateEnabled && ID!=null && ID.trim().length()>0){
+        //Проверка обновления — только с валидным ID: без регистрации сервер
+        //возвращает пустой ответ, а updateutils.Update.getFilesList падал
+        //NPE на temp.get("List") (null-карта) — «Update check skipped:
+        //NullPointerException: null» из лога установки. После регистрации
+        //(getID) ID всегда непустой; сторож автостарта запустит циклы,
+        //когда регистрация пройдёт.
         if(utyl.isXP()){
             System.out.println("Update...");
         }

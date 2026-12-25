@@ -334,6 +334,96 @@ firewall, молча отбрасывающий пакеты) держал по�
 HTTP-запросов регистрации убраны из горячего пути: именно они исчерпывали
 пул воркеров Tomcat при массовом приходе установок с новыми IP).
 
+### Пустой ответ сервера = «нет регистрации» (смена IP, 2026-12-25)
+
+ПОВОД: на установке со сменённым IP регистрация не выполнялась
+автоматически — лог показывал цепочку симптомов:
+
+```
+[getID] Server returned program ID          ← ПУСТОЙ ID принят за валидный
+Options Table
+ Parameter | Value                          ← пустая таблица опций
+------------+--------
+           |
+Update check skipped: NullPointerException  ← NPE проверки обновления
+[ERROR] Sync start: Client is not registered (program ID unknown)
+[INFO] Sync autostart has not succeeded yet: …   ← каждые 30 с, вечно
+```
+
+ПРИЧИНА: сервер Main после исправления «зависания» (см. выше) отвечает на
+`getProgramID` незарегистрированного IP **пустой строкой** (раньше — null
+или обрыв соединения: пустая строка появилась как честный ответ «нет
+регистрации» вместо молчаливого обрыва при сбое БД). Клиент в
+`utyl.getID()` проверял только `te != null` — пустая строка проходила
+как валидный ID: статус «Work» без регистрации, `LoadOptions("")` с
+пустым результатом (пустая карта кэшировалась в `ClassConstants` навсегда),
+проверка обновления падала NPE (`updateutils.Update.getFilesList` делает
+`temp.get("List")` от пустого ответа), циклы синхронизации не стартовали,
+сторож автостарта каждые 30 с повторял то же самое. Ветка
+«восстановить из RegSettings.json / зарегистрироваться RegProgramID» не
+выполнялась никогда — до неё дело не доходило из-за «валидного» пустого ID.
+
+ИСПРАВЛЕНИЕ (`utyl.getID()` и стартовый поток):
+
+- **пустой ответ сервера = нет регистрации**: `getID()` различает «сервер
+  не ответил» (null — сеть/зависший сервер) и «сервер ответил: не
+  зарегистрирован» (пустая строка). В обоих случаях выполняется ветка
+  восстановления/регистрации;
+- **живой сервер авторитетен**: локальный ID из `RegSettings.json`
+  применяется только когда сервер НЕ ответил (сеть). Если сервер ответил
+  «не зарегистрирован» — выполняется регистрация `RegProgramID` (сервер
+  создаёт опции из шаблона `program_options_type` по типу установки);
+  локальный «старый» ID при живом сервере больше не используется — иначе
+  установка со сменённым IP навсегда оставалась бы со старым ID и писала
+  бы данные в чужую строку `Program_Options_ID`;
+- **пустой ответ RegProgramID** (сбой БД на сервере) — теперь тоже
+  обрабатывается: ID восстанавливается из локального файла, программа
+  продолжает работу со старым ID до восстановления сервера;
+- **`ClassConstants.set_ID(ID)` сразу после регистрации** — раньше кэш
+  ставился в самом конце `getID()`, после `SendLOG` (журнал о регистрации),
+  а `SendLOG` сам вызывает `getID()`: без кэша каждый вызов заново
+  проходил ветку регистрации (бесконечный цикл
+  getProgramID → RegProgramID → LoadOptions → SendLOG → getID…);
+- **`LoadOptions`/`ForceLoadOptions`**: запрос с пустым ID не выполняется
+  (сервер вернул бы пустую карту), пустая карта НЕ кэшируется (иначе
+  «Options Table» оставалась пустой до перезапуска), `UpdateOptions` с
+  пустым ID не отправляется;
+- **проверка обновления** (`JavaSync2`) — только с валидным ID: NPE
+  `Update check skipped: NullPointerException: null` устранён.
+
+Результат на установке со сменённым IP: `getProgramID` → пустой ответ →
+автоматическая регистрация `RegProgramID` → загрузка опций → «Options
+Table» заполнена → циклы синхронизации стартуют без перезапуска.
+
+### ConnectUtils встроен в проект (внешний jar удалён, 2026-12-25)
+
+Используемая клиентом функциональность библиотеки `ConnectUtils.jar`
+(сборка 2024 г., ветка Java-1.6) полностью встроена в исходники проекта:
+
+- `src/Servers/Apps/Connect.java`, `Send.java`, `Operations.java`,
+  `src/Options/Operation.java`, `ServerList.java` — с таймаутами сети и
+  защитой от пустых IP/Port (см. раздел выше);
+- пакеты FTP/MySql/MSSql/Utils библиотеки клиент НЕ использует — не
+  переносятся;
+- `lib/ConnectUtils.jar` и `dist/lib/ConnectUtils.jar` удалены из
+  репозитория и сборки; `nbproject/project.properties` (javac.classpath) и
+  `nbproject/project.xml` (references) больше не ссылаются на внешний
+  проект `../ConnectUtils`;
+- `dist/JavaSync2.jar`: классы `Servers/Apps/*`, `Options/*` упакованы
+  ВНУТРЬ jar, из `Class-Path` манифеста `lib/ConnectUtils.jar` исключён —
+  на установке достаточно `JavaSync2.jar` + `lib/*` без ConnectUtils.jar
+  (jar у `UpdateUtils.jar` в манифесте ссылается на ConnectUtils.jar,
+  но классы `Servers.Apps.Send` загружаются из JavaSync2.jar — jar рядом
+  не нужен).
+
+Проверки: `GetIdEmptyResponseTest` (репро бага: mock-сервер отвечает
+пустой строкой — на старом коде 6 проверок FAIL, на исправленном ALL
+PASS), `JarStandaloneSmokeTest` (запуск `dist/JavaSync2.jar` отдельным
+процессом БЕЗ ConnectUtils.jar: полный путь новый IP → регистрация →
+опции → старт циклов — ALL PASS), `BlackHoleTimeoutTest` (таймауты
+встроенных классов — ALL PASS), регресс WebSmokeTest 166 OK / 0 FAIL,
+WebAuthTest, ServerSelectTest, self-test'ы OCR/setup — без изменений.
+
 ## Страницы
 
 | Страница | Содержимое |
@@ -757,6 +847,12 @@ from server` на разборе заголовков — **ни одного б
 `WebDevMain`.
 `src/javasync2/SyncController` — управление циклами синхронизации
 (start/stop/restart), используется из `JavaSync2.main()` и web.
+`src/Servers/Apps/` (`Connect`, `Send`, `Operations`) и `src/Options/`
+(`Operation`, `ServerList`) — встроенная функциональность библиотеки
+ConnectUtils.jar (удалена из сборки): все обмены с сервером приложений
+(Send.Data → /Main/*-сервлеты) с таймаутами сети (15 с соединение /
+120 с чтение, переопределяются `appserver.connectTimeout` /
+`appserver.readTimeout`) и защитой от пустых IP/Port в списках серверов.
 `src/javasync2/W2200ScreenAnalyzer` и `src/javasync2/ScreenShotSync` —
 распознавание камер W2200 и цикл скриншотов; `src/javasync2/KH7700ScreenAnalyzer`
 и `src/javasync2/KH7700ShotSync` — состояние камеры KH7700 (ACTIVE/PASSIVE,
@@ -863,6 +959,24 @@ java -cp ../../build/classes:../../lib/* web.WebAuthTest
 mkdir -p ../testwork2 && cd ../testwork2
 java -cp ../../build/classes:../../lib/* web.ServerSelectTest
 cd ../..
+# Репро бага «регистрация на новом IP не происходит автоматически»:
+# mock-сервер отвечает ПУСТОЙ строкой на getProgramID (как сервер Main
+# после фикса зависаний) — клиент обязан вызвать RegProgramID, получить
+# ID и загрузить опции. Запуск из пустого каталога (см. ServerSelectTest):
+mkdir -p build/getid-test && cd build/getid-test
+java -Dappserver.connectTimeout=3000 -Dappserver.readTimeout=5000 \
+    -cp ../../build/classes:../../lib/* javasync2.GetIdEmptyResponseTest
+cd ../..
+# Автономность dist/JavaSync2.jar (ConnectUtils.jar больше не нужен):
+# тест запускает jar отдельным процессом с mock-сервером /Main/* —
+# полный путь новый IP → регистрация → опции → старт циклов
+mkdir -p build/jar-test/dist && cp dist/JavaSync2.jar build/jar-test/dist/ \
+    && cp -r dist/lib build/jar-test/dist/
+java -cp build/classes javasync2.JarStandaloneSmokeTest build/jar-test
+# Таймауты встроенных Servers.Apps (чёрная дыра — readTimeout, закрытый
+# порт — мгновенный отказ):
+java -Dappserver.readTimeout=3000 -Dappserver.connectTimeout=2000 \
+    -cp build/classes:lib/* BlackHoleTimeoutTest
 # Самопроверка OCR KH7700 на приложенных скриншотах станции
 # (test/data/KH7700_ACTIVE.png, KH7700_PASSIVE.png): ACTIVE — температура
 # -4.99, файл данных «211226-q»; PASSIVE — окно найдено, кнопки Abort нет
