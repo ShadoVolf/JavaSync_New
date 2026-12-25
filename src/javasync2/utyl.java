@@ -751,7 +751,14 @@ private void ChangeServer(){
  private HashMap getMachine(String ID){
      HashMap result;
      result=ClassConstants.get_Machine();
-     if (result==null){
+     //Кэш заполнялся ОДИН раз на запуск JVM: если клиент стартовал ДО
+     //обновления сервера (или до ALTER TABLE machines.Setup_M_Type), в
+     //кэше нет ключа Setup_Type, и код НАБОРА файлов установки
+     //(utyl.getSetupType) навсегда вырождался в M_Type — сервер вёл набор
+     //27 (Setup_M_Type), а клиент сравнивал и скачивал набор 1. При
+     //отсутствии ключа кэш обновляется с сервера: после обновления
+     //сервера клиент самоисправляется следующим циклом без перезапуска
+     if (machineCacheNeedsRefresh(result)){
          long t0 = System.currentTimeMillis();
          Object temp = Send.Data(ID, "getMachineServlet", ServerIP, ServerPort);
          long dt = System.currentTimeMillis() - t0;
@@ -760,13 +767,30 @@ private void ChangeServer(){
              result=(HashMap)temp;
              ClassConstants.set_Machine(result);
          }
-         else {
+         else if (result==null) {
               SendError("Не возможно определить тип установки ID " +getID());   
          }
      } else {
          JavaSync2.TimingLog("getMachine from ClassConstants cache");
      }
      return result;
+ }
+
+ /**
+  * Кэш машины требует обновления с сервера: он пуст или получен от
+  * СТАРОГО сервера без ключа Setup_Type (код набора файлов установки).
+  * Ср. resolveSetupType: «null» строкой и пробелы = значение отсутствует.
+  */
+ static boolean machineCacheNeedsRefresh(HashMap machine){
+     if (machine == null){
+         return true;
+     }
+     Object st = machine.get("Setup_Type");
+     if (st == null){
+         return true;
+     }
+     String s = st.toString().trim();
+     return s.length() == 0 || s.equals("null");
  }
  public  String getMachineType(String ID){
      String result;
@@ -901,21 +925,35 @@ private void ChangeServer(){
     public   boolean  deleteFile(String fileName){
           boolean f1= false;
          File f = new File(fileName);
-            while (!f.delete()){
-                try {
-                    Thread.sleep(5000);
-                } catch (InterruptedException ex) {
-                   
-                }
-            }
-                    
+         //Ограниченное число попыток: раньше БЕСКОНЕЧНЫЙ цикл на занятом
+         //(удерживаемом программой установки) или отсутствующем файле
+         //зависал поток синхронизации НАВСЕГДА — цикл файлов установки
+         //переставал выполняться, SETUP_LOCK оставался захваченным, и вызов
+         //Sync_Setup_Files_Servlet (перенос staging в основную таблицу по
+         //команде администратора) не происходил. Занятый файл удаляется
+         //следующим циклом (как в deleteFileMask)
+         if (f.exists()){
+             int attempts=0;
+             while (!f.delete() && attempts<3){
+                 try {
+                     Thread.sleep(2000);
+                 } catch (InterruptedException ex) {
+                     Thread.currentThread().interrupt();
+                     break;
+                 }
+                 attempts++;
+             }
+             f.delete();
+             if (f.exists()){
+                 System.err.println("[utyl.deleteFile] файл занят, не удалён (будет удалён при следующем цикле): "+fileName);
+             }
+         }
         File f2= new File(fileName);
         if (!f2.exists()){
         f1=true;
         }
         return f1;
-          
-    } 
+    }
     
     // Метод проверки возможности преобразования строки в double
     public static boolean isValidDouble(String str) {
