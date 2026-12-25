@@ -91,6 +91,54 @@ public class SetupFilesRestoreSelfTest {
         ok &= check("Setup_Type=27 (новый сервер) -> кэш актуален", "false",
                 String.valueOf(utyl.machineCacheNeedsRefresh(fresh)));
 
+        // --- scanLocalFiles: скан локального набора НЕ отменяет раздел ---
+        // Реальный случай установки 72739 (Setup_M_Type=27): каталога
+        // SetupFileDirectory на ПК НЕТ — «Error path not found». Раньше
+        // исключение уходило в общий catch раздела настроек и ОТМЕНЯЛО
+        // Restore_Setup: файлы, перенесённые командой в основную таблицу,
+        // оставались в БД и никогда не попадали на диск («в основной
+        // таблице есть, на диск не пишутся»). Теперь скан возвращает
+        // ПУСТЫЙ набор — цикл доходит до восстановления набора с сервера
+        LocalFileSearch finder = new LocalFileSearch();
+        Vector missingDir = syncSetupFiles.scanLocalFiles(finder,
+                "C:\\NoSuchSetupDir_72739", ".+\\.qcc", "47");
+        ok &= check("скан отсутствующего каталога: пустой набор без исключения", "true",
+                String.valueOf(missingDir != null && missingDir.size() == 0));
+        // Пустой локальный набор → весь набор сервера недостаёт (так файлы
+        // из основной таблицы попадают на диск даже без каталога: каталог
+        // создаёт само сохранение, saveToDisk -> createPath -> mkdirs)
+        ok &= check("скан без каталога: скачивается весь набор сервера", "2",
+                String.valueOf(syncSetupFiles.missingServerFiles(server, missingDir).size()));
+        // Существующий каталог с файлом под маской — скан возвращает файл,
+        // путь верхнего уровня «...» (относительный, как в основной таблице)
+        java.io.File scanDir = null;
+        boolean scanFileReady = false;
+        try {
+            scanDir = java.io.File.createTempFile("setupscan-dir", "");
+            scanDir.delete();
+            scanDir.mkdirs();
+            scanDir.deleteOnExit();
+            java.io.File scanFile = new java.io.File(scanDir, "a.qcc");
+            java.io.FileOutputStream scanOut = new java.io.FileOutputStream(scanFile);
+            scanOut.write(1);
+            scanOut.close();
+            scanFile.deleteOnExit();
+            scanFileReady = true;
+        } catch (java.io.IOException ioEx) {
+            System.out.println("[WARN] тестовый каталог не создан: " + ioEx);
+        }
+        if (scanFileReady) {
+            //как в цикле Sync(): RootPath задаётся перед сканом — путь
+            //верхнего уровня в наборе относительный («...»)
+            finder.RootPath = scanDir.getAbsolutePath();
+            Vector foundDir = syncSetupFiles.scanLocalFiles(finder,
+                    scanDir.getAbsolutePath(), ".+\\.qcc", "47");
+            ok &= check("скан существующего каталога: файл найден", "true",
+                    String.valueOf(foundDir != null && foundDir.size() == 1));
+            ok &= check("скан: путь верхнего уровня «...»", "...",
+                    ((HashMap) foundDir.get(0)).get("Path").toString());
+        }
+
         // --- eqStr ---
         ok &= check("eqStr null-safe", "false",
                 String.valueOf(syncSetupFiles.eqStr(null, "x")));

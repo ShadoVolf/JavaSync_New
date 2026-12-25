@@ -86,13 +86,13 @@ private int time;
                for (String Masktemp:Setups){
                    if (Masktemp!=null){
             fileType=Get_File_Type(Masktemp);
-            f=testFiles(find.findSubFolders(path, Masktemp, ID));
-            if (f==null){
-                //сравнение недоступно (ошибка ответа сервера): считаем
-                //локальные файлы пустым набором — восстановление набора
-                //с сервера ниже всё равно обязано выполняться
-                f=new Vector();
-            }
+            //скан локальных файлов НЕ ОТМЕНЯЕТ раздел: при ошибке скана
+            //(например, «Error path not found» — каталог настроек на ПК ещё
+            //не создан/удалён) локальный набор считается ПУСТЫМ и цикл
+            //доходит до Restore_Setup — файлы, перенесённые командой
+            //администратора в основную таблицу, должны попасть на диск
+            //и без каталога (сохранение создаёт каталог само)
+            f=testFiles(scanLocalFiles(find, path, Masktemp, ID));
             if (f.size()>0 & fileType!=null){
                hadFiles=true;
                FilesRead fa = new FilesRead(path);
@@ -116,10 +116,7 @@ private int time;
              FilesRead fa1 = new FilesRead(path);
             Mask=OptionsPro.get("TempProfileFiltr").toString();
             fileType=Get_File_Type(Mask);
-            f=testFiles(find.findSubFolders(path, Mask, ID));
-            if (f==null){
-                f=new Vector();
-            }
+            f=testFiles(scanLocalFiles(find, path, Mask, ID));
             if (f.size()>0 & fileType!=null){
                 hadFiles=true;
                 WriteFiles(Add_FileType(fa1.Add_FileData(f),fileType));
@@ -221,8 +218,11 @@ private int time;
                             usl.put("Status", "3");
                             usl.put("FileType", fileType);
                             HashMap newFile=GetFile(usl);
-                            u.saveToDisk(newFile, path);
-                            
+                            //строка набора без данных (NULL BLOB) раньше
+                            //роняла saveToDisk NPE и отменяла остаток раздела
+                            if (newFile.get("File")!=null){
+                                u.saveToDisk(newFile, path);
+                            }
                         }
                         fa=null;
                         System.gc();
@@ -267,17 +267,63 @@ private int time;
                    fd=new Vector();
                }
                Vector missing = missingServerFiles(S_Table, fd);
+               int restored=0;
                for (Iterator it = missing.iterator(); it.hasNext();) {
                     HashMap miss = (HashMap)it.next();
+                    if (miss.get("ID")==null){
+                        //строка без ID не скачивается: NPE здесь отменял
+                        //скачивание ОСТАЛЬНЫХ файлов набора
+                        continue;
+                    }
                     HashMap uslr = new HashMap();
                     uslr.put("ID", miss.get("ID").toString());
                     HashMap updFile=GetFile(uslr);
-                    if (updFile.size()>0){
+                    //строка набора без данных (NULL BLOB) раньше роняла
+                    //saveToDisk NPE и отменяла скачивание остальных файлов
+                    if (updFile.size()>0 && updFile.get("File")!=null){
                         utyl u = new utyl();
                         u.saveToDisk(updFile, path);
+                        restored++;
                     }
                 }
+               if (restored>0){
+                   web.WebServer.STATUS.log("INFO",
+                           "Восстановление набора файлов установки (код набора " + Setup_ID
+                                   + "): записано на диск " + restored + " из "
+                                   + missing.size() + " недостающих, ID " + ID,
+                           "Setup files set restore (set " + Setup_ID + "): wrote "
+                                   + restored + " of " + missing.size()
+                                   + " missing file(s) to disk, ID " + ID);
+               }
             }
+    }
+
+    /**
+     * Локальный набор файлов под маской: скан диска БЕЗ исключения наружу.
+     *
+     * Раньше исключение скана (например, «Error path not found» — каталог
+     * SetupFileDirectory на ПК не создан или удалён) уходило в общий catch
+     * раздела настроек и ОТМЕНЯЛО Restore_Setup: файлы, перенесённые
+     * командой администратора в основную таблицу (набор Setup_M_Type=27,
+     * W2200(72739)), оставались в БД и никогда не попадали на диск —
+     * «в основной таблице есть, на диск не пишутся». Теперь при ошибке
+     * скана локальный набор считается ПУСТЫМ: цикл доходит до
+     * Restore_Setup и скачивает набор сервера, а недостающий каталог
+     * создаёт само сохранение (saveToDisk → createPath → mkdirs).
+     */
+    static Vector scanLocalFiles(LocalFileSearch find,String path,String Mask,String ID){
+        try {
+            Vector found=find.findSubFolders(path, Mask, ID);
+            if (found==null){
+                return new Vector();
+            }
+            return found;
+        } catch (Exception scanEx) {
+            web.WebServer.STATUS.logThrottled("setup-scan", "ERROR",
+                    "Ошибка скана локальных файлов установки по маске " + Mask + " ID " + ID
+                            + ": " + scanEx + " — локальный набор считается пустым, набор сервера будет записан на диск");
+            return new Vector();
+        }
     }
 
     /**
