@@ -298,6 +298,23 @@ public class WebRoutes {
                 }
                 t.getResponseHeaders().set("Cache-Control", "no-store");
                 out(t, 200, "image/png", shot);
+            } else if (path.equals("/w5250")) {
+                //Страница «Состояние W-5250S» (локальные данные последнего
+                //цикла W5250ShotSync — старт/стоп установки Saunders
+                //W-5250S Plater по строке статуса окна); сессия уже
+                //проверена выше
+                html(t, WebHandlers.w5250Page(user));
+            } else if (path.equals("/w5250/shot.png")) {
+                //Последний аннотированный скриншот W-5250S (PNG из данных
+                //последнего цикла W5250ShotSync); сессия уже проверена выше
+                byte[] shot = javasync2.W5250ShotSync.lastShot();
+                if (shot == null || shot.length == 0) {
+                    out(t, 404, "text/plain; charset=utf-8",
+                            "Скриншот ещё не снят: цикл ScreenShotSync не выполнялся".getBytes("UTF-8"));
+                    return;
+                }
+                t.getResponseHeaders().set("Cache-Control", "no-store");
+                out(t, 200, "image/png", shot);
             } else if (path.equals("/static/style.css")) {
                 css(t, CSS.STYLE);
             } else {

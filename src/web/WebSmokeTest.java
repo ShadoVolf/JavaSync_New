@@ -524,6 +524,54 @@ public class WebSmokeTest {
             check(false, "tts100 error reflection test: " + t);
         }
 
+        // 33c. Страница «Состояние W-5250S» (локальные данные цикла
+        // W5250ShotSync — старт/стоп установки Saunders W-5250S Plater
+        // по строке статуса окна)
+        String w5250 = get(base + "/w5250", cookie);
+        check(w5250.contains("Состояние установки W-5250S"), "w5250 page title");
+        check(w5250.contains("Сообщение статуса"), "w5250 message column");
+        check(w5250.contains("Данных ещё нет"), "w5250 empty state before first cycle");
+        check(w5250.contains("Скриншот ещё не снят"), "w5250 shot placeholder before first cycle");
+        check(w5250.contains(">W-5250S</a>"), "nav has w5250 link");
+        check(dash.contains("href=\"/w5250\""), "dashboard nav has w5250 link");
+        int w5250ShotCode = getCode(base + "/w5250/shot.png", cookie);
+        check(w5250ShotCode == 404, "w5250 shot 404 before first cycle");
+        int w5250Anon = getCode(base + "/w5250", null);
+        check(w5250Anon == 302, "w5250 requires session");
+        // с данными последнего цикла (поля приватные, заполняются только
+        // реальным циклом — подставляем через reflection)
+        try {
+            Class<?> cls = Class.forName("javasync2.W5250ShotSync");
+            setStaticField(cls, "lastState", "RUN");
+            setStaticField(cls, "lastStateRu", "Работаем (измерение)");
+            setStaticField(cls, "lastMode", "MEASURE");
+            setStaticField(cls, "lastMessage", "Measuring...");
+            setStaticField(cls, "lastCycleMs", Long.valueOf(System.currentTimeMillis()));
+            setStaticField(cls, "lastCycleTime", "29.12.26 17:10:00");
+            setStaticField(cls, "lastShot", new byte[]{(byte) 0x89, 'P', 'N', 'G', 1, 2, 3, 4});
+            String w5250b = get(base + "/w5250", cookie);
+            check(w5250b.contains("Работаем (RUN)"), "w5250 run badge");
+            check(w5250b.contains("Measuring..."), "w5250 status message shown");
+            check(w5250b.contains("W-5250S (одна на установку)"), "w5250 single row");
+            check(w5250b.contains("/w5250/shot.png"), "w5250 shot link with data");
+            String[] w5250ShotResp = getWithContentType(base + "/w5250/shot.png", cookie);
+            check(w5250ShotResp[1].startsWith("image/png"), "w5250 shot served as image/png");
+            String dash8 = get(base + "/", cookie);
+            check(dash8.contains("Установка W-5250S"), "dashboard w5250 card rendered");
+            check(dash8.contains("Работаем (измерение)"), "dashboard w5250 card state");
+            // STOP: карточка и страница показывают «Стоим»
+            setStaticField(cls, "lastState", "STOP");
+            setStaticField(cls, "lastStateRu", "Стоим (Ready)");
+            setStaticField(cls, "lastMode", "");
+            setStaticField(cls, "lastMessage", "Ready");
+            String w5250c = get(base + "/w5250", cookie);
+            check(w5250c.contains("Стоим (STOP)"), "w5250 stop badge");
+            String dash9 = get(base + "/", cookie);
+            check(dash9.contains("Стоим (Ready)"), "dashboard w5250 stop card");
+        } catch (Throwable t) {
+            check(false, "w5250 reflection data test: " + t);
+        }
+
         // 34. Файлы: скачивание из настроенных каталогов и загрузка в
         // SetupFileDirectory (белый список расширений, только админ)
         try {

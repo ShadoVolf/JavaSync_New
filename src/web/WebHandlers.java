@@ -37,6 +37,7 @@ public class WebHandlers {
                 + "<a href=\"/w2200\"" + ("w2200".equals(page) ? " class=\"active\"" : "") + ">W2200</a>"
                 + "<a href=\"/kh7700\"" + ("kh7700".equals(page) ? " class=\"active\"" : "") + ">KH7700</a>"
                 + "<a href=\"/tts100\"" + ("tts100".equals(page) ? " class=\"active\"" : "") + ">TTS-100</a>"
+                + "<a href=\"/w5250\"" + ("w5250".equals(page) ? " class=\"active\"" : "") + ">W-5250S</a>"
                 + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
                 + "<a href=\"/files\"" + ("files".equals(page) ? " class=\"active\"" : "") + ">Файлы</a>"
                 + "<a href=\"/setupfiles\"" + ("setupfiles".equals(page) ? " class=\"active\"" : "") + ">Файлы набора</a>"
@@ -101,6 +102,7 @@ public class WebHandlers {
                 + w2200Card()
                 + kh7700Card()
                 + tts100Card()
+                + w5250Card()
                 + card(dirs.get("queue") == null ? "—" : String.valueOf(dirs.get("queue")), "Файлов в очереди")
                 + card(String.valueOf(m.get("total_sent")), "Отправлено всего")
                 + card(String.valueOf(m.get("total_errors")), "Ошибок всего")
@@ -228,6 +230,16 @@ public class WebHandlers {
         }
         String label = err > 0 ? "Камеры TTS-100, ошибок: " + err : "Камеры TTS-100 работают";
         return card(run + " из " + cams.size(), label);
+    }
+
+    /** Карточка «Установка W-5250S» для страницы «Обзор» (пустая, если данных нет). */
+    static String w5250Card() {
+        String state = javasync2.W5250ShotSync.lastState();
+        if (state.length() == 0) {
+            return "";
+        }
+        String stateRu = javasync2.W5250ShotSync.lastStateRu();
+        return card(stateRu, "Установка W-5250S");
     }
 
     // ------------------------------------------------------------- /kh7700
@@ -415,6 +427,93 @@ public class WebHandlers {
                 + "setTimeout(function(){window.location.reload(true);},30000);\n"
                 + "</script>";
         return page("Состояние TTS-100", "tts100", username, body, script);
+    }
+
+    // -------------------------------------------------------------- /w5250
+
+    /**
+     * Страница «Состояние W-5250S»: локальные данные последнего цикла
+     * W5250ShotSync — старт/стоп установки Saunders W-5250S Plater по
+     * строке статуса окна («Ready» — стоит, «Measuring…»/«Plating…»/
+     * другое — работа; другие параметры не снимаются) и последний
+     * аннотированный скриншот экрана установки. Источник — static-поля
+     * javasync2.W5250ShotSync.
+     */
+    static String w5250Page(String username) {
+        String state = javasync2.W5250ShotSync.lastState();
+        byte[] shot = javasync2.W5250ShotSync.lastShot();
+        long cycleMs = javasync2.W5250ShotSync.lastCycleMs();
+
+        // ---- таблица состояния ----
+        StringBuffer cams = new StringBuffer();
+        cams.append("<table class=\"table\">"
+                + "<thead><tr><th>Установка</th><th>Состояние</th><th>Сообщение статуса</th>"
+                + "<th>Время</th></tr></thead><tbody>");
+        if (state.length() == 0) {
+            String why = cycleMs > 0
+                    ? "Окно W-5250S на экране не найдено (ПО установки не запущено?) — см. журнал"
+                    : "Данных ещё нет: цикл скриншотов W-5250S не выполнялся — см. журнал";
+            cams.append("<tr><td colspan=\"4\" class=\"empty\">" + WebServer.esc(why) + "</td></tr>");
+        } else {
+            String badge;
+            if (javasync2.W5250ScreenAnalyzer.STATE_RUN.equals(state)) {
+                badge = "<span class=\"badge badge-ok\">Работаем (RUN)</span>";
+            } else if (javasync2.W5250ScreenAnalyzer.STATE_STOP.equals(state)) {
+                badge = "<span class=\"badge badge-error\">Стоим (STOP)</span>";
+            } else {
+                badge = "<span class=\"badge\">Статус не распознан</span>";
+            }
+            String msg = javasync2.W5250ShotSync.lastMessage();
+            cams.append("<tr><td class=\"nowrap\">W-5250S (одна на установку)</td>")
+                    .append("<td>" + badge + "</td>")
+                    .append("<td>" + WebServer.esc(msg.length() > 0 ? msg : "—") + "</td>")
+                    .append("<td class=\"nowrap\">" + WebServer.esc(javasync2.W5250ShotSync.lastCycleTime())
+                            + "</td></tr>");
+        }
+        cams.append("</tbody></table>");
+
+        // ---- последний скриншот ----
+        String shotHtml;
+        if (shot != null && shot.length > 0) {
+            shotHtml = "<a href=\"/w5250/shot.png\" target=\"_blank\" title=\"Открыть в полном размере\">"
+                    + "<img src=\"/w5250/shot.png\" alt=\"Скриншот W-5250S\" class=\"shot-img\"></a>"
+                    + "<div class=\"muted\" style=\"margin-top:8px\">Снят: "
+                    + WebServer.esc(javasync2.W5250ShotSync.lastCycleTime())
+                    + " · размер " + WebServer.fmtBytes(shot.length)
+                    + " · клик открывает полноразмерный PNG (аннотирован рамками надписи "
+                    + "«W-5250S» и строки статуса)</div>";
+        } else {
+            shotHtml = "<div style=\"text-align:center;color:var(--muted);padding:24px 0\">"
+                    + "Скриншот ещё не снят — появится после первого цикла ScreenShotSync "
+                    + "(интервал — опция ScreenShotIntervalMin)</div>";
+        }
+
+        // ---- отправка на сервер ----
+        String infoRows = ""
+                + kv("Последний цикл анализа экрана", cycleMs > 0
+                        ? WebServer.fmtDateTime(cycleMs) : "—")
+                + kv("Отправка состояния на сервер",
+                        noteWithTime(javasync2.W5250ShotSync.lastSendNote(),
+                                javasync2.W5250ShotSync.lastStatusSentMs()))
+                + kv("Отправка скриншота на сервер",
+                        noteWithTime(javasync2.W5250ShotSync.lastShotNote(),
+                                javasync2.W5250ShotSync.lastShotSentMs()));
+
+        String body = ""
+                + "<div class=\"page-head\"><h1>Состояние установки W-5250S</h1>"
+                + "<span class=\"muted\">данные клиента (последний цикл ScreenShotSync), обновление каждые 30 с</span></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Установка (распознавание экрана: "
+                + "статус по строке статус-бара окна — Ready = стоит, Measuring…/Plating… = работа)</div>"
+                + cams.toString() + "</div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Отправка на сервер</div>"
+                + "<table class=\"kv\">" + infoRows + "</table></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Последний скриншот экрана установки</div>"
+                + shotHtml + "</div>";
+
+        String script = "<script>\n"
+                + "setTimeout(function(){window.location.reload(true);},30000);\n"
+                + "</script>";
+        return page("Состояние W-5250S", "w5250", username, body, script);
     }
 
     // ------------------------------------------------------------- /w2200
