@@ -523,6 +523,37 @@ public class WebSmokeTest {
         } catch (Throwable t) {
             check(false, "tts100 error reflection test: " + t);
         }
+        // NOT_VISIBLE: панели камер не видны, окно найдено по титулу
+        // «Temperature Test» — обе камеры «Стоим (камеры не видны)»
+        try {
+            Class<?> cls = Class.forName("javasync2.TTSShotSync");
+            java.util.List camsNv = new java.util.ArrayList();
+            HashMap cam1n = new HashMap();
+            cam1n.put("Camera", "1");
+            cam1n.put("State", "NOT_VISIBLE");
+            cam1n.put("StateRu", "Стоим (камеры не видны)");
+            cam1n.put("Message", "панель камеры не видна (окно Temperature Test)");
+            cam1n.put("TempText", "");
+            cam1n.put("Alarm", "OK");
+            cam1n.put("DateTime", "22.12.26 12:50:00");
+            HashMap cam2n = new HashMap();
+            cam2n.put("Camera", "2");
+            cam2n.put("State", "NOT_VISIBLE");
+            cam2n.put("StateRu", "Стоим (камеры не видны)");
+            cam2n.put("Message", "панель камеры не видна (окно Temperature Test)");
+            cam2n.put("TempText", "");
+            cam2n.put("Alarm", "OK");
+            cam2n.put("DateTime", "22.12.26 12:50:00");
+            camsNv.add(cam1n);
+            camsNv.add(cam2n);
+            setStaticField(cls, "lastCameras", camsNv);
+            setStaticField(cls, "lastHasError", Boolean.FALSE);
+            String ttsn = get(base + "/tts100", cookie);
+            check(ttsn.contains("Стоим (камеры не видны)"), "tts100 not-visible badge");
+            check(ttsn.contains("панель камеры не видна"), "tts100 not-visible message shown");
+        } catch (Throwable t) {
+            check(false, "tts100 not-visible reflection test: " + t);
+        }
 
         // 33c. Страница «Состояние W-5250S» (локальные данные цикла
         // W5250ShotSync — старт/стоп установки Saunders W-5250S Plater

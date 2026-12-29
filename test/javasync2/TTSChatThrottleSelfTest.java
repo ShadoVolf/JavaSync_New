@@ -10,7 +10,10 @@ package javasync2;
  *   - IDLE («Test complete», «Idle») — один раз при появлении текста,
  *     дальше игнорируем, пока установка стоит;
  *   - ERROR — один раз при входе в ошибку, до изменения СОСТОЯНИЯ;
- *   - UNKNOWN (мигание распознавания) — чат молчит и фазу не сбрасывает.
+ *   - UNKNOWN (мигание распознавания) — чат молчит и фазу не сбрасывает;
+ *   - NOT_VISIBLE (панелей камер нет, окно найдено по титулу «Temperature
+ *     Test», обе камеры «Стоим (камеры не видны)») — как UNKNOWN: чат
+ *     молчит и фазу не сбрасывает.
  *
  * Запуск: java -cp build/classes javasync2.TTSChatThrottleSelfTest
  */
@@ -40,6 +43,13 @@ public class TTSChatThrottleSelfTest {
         // мигание распознавания IDLE<->UNKNOWN — не спамит чат
         no("UNKNOWN мигание", cam, TTSScreenAnalyzer.STATE_UNKNOWN, "?");
         no("IDLE Idle вернулось", cam, TTSScreenAnalyzer.STATE_IDLE, "Idle");
+
+        // панели камер не видны (окно по титулу «Temperature Test»):
+        // чат молчит и фазу не сбрасывает — возврат камер не спамит
+        no("NOT_VISIBLE панели скрыты", cam, TTSScreenAnalyzer.STATE_NOT_VISIBLE, "?");
+        no("IDLE Idle вернулось после скрытия", cam, TTSScreenAnalyzer.STATE_IDLE, "Idle");
+        no("NOT_VISIBLE снова", cam, TTSScreenAnalyzer.STATE_NOT_VISIBLE, "?");
+        yes("IDLE новый текст после скрытия", cam, TTSScreenAnalyzer.STATE_IDLE, "Test complete");
 
         // новый тест: RUN сбросил фазу — следующее завершение уйдёт заново
         no("RUN новый тест", cam, TTSScreenAnalyzer.STATE_RUN, "Soaking.... Soak time left: N");

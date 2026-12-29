@@ -21,6 +21,11 @@ import java.util.HashMap;
  *   - скриншот: FileName вида KH7700_<Serial>_<ГГГГММДД_ЧЧММСС>.png,
  *     Device=KH7700.
  *
+ * Сообщение на экране KH7700 — диалог «Process end» (ЗАМЕР ЗАВЕРШЁН):
+ * текст уходит в ключ Message строки камеры, а В ЧАТ (ErrorLog ->
+ * ящик warning) — ОДИН РАЗ при появлении, до изменения текста (как
+ * сообщения W2200): замер завершился — оператору важно знать.
+ *
  * Данные последнего цикла хранятся в volatile static-полях — их читает
  * web-страница клиента «Состояние KH7700» (/kh7700), как у W2200
  * (javasync2.ScreenShotSync). PNG держится локально даже при
@@ -51,6 +56,10 @@ public class KH7700ShotSync {
     private static volatile String lastSendNote = "";
     /** Результат последней отправки скриншота на сервер (для web-страницы). */
     private static volatile String lastShotNote = "";
+    /** Текст последнего сообщения на экране (диалог «Process end»; пусто — нет). */
+    private static volatile String lastMessage = "";
+    /** Последний отправленный в чат текст сообщения (null — не отправляли; повтор не шлём до изменения). */
+    private static volatile String lastMessageSent = null;
     /** Время последней успешной отправки статуса (мс; 0 — ещё не было). */
     private static volatile long lastStatusSentMs = 0;
     /** Время последней успешной отправки скриншота (мс; 0 — ещё не было). */
@@ -82,6 +91,7 @@ public class KH7700ShotSync {
         lastTempText = res.tempText == null ? "" : res.tempText;
         lastTempValue = res.tempValue;
         lastDataFile = res.dataFile == null ? "" : res.dataFile;
+        lastMessage = res.message == null ? "" : res.message;
         lastCycleMs = now;
         lastCycleTime = fmt.format(new Date(now));
 
@@ -96,6 +106,7 @@ public class KH7700ShotSync {
         row.put("ActualTemp", Double.isNaN(res.tempValue) ? "" : String.valueOf(res.tempValue));
         row.put("State", state);
         row.put("DataFile", lastDataFile);
+        row.put("Message", lastMessage);
         row.put("Alarm", "OK");
         row.put("DateTime", fmt.format(new Date(now)));
 
@@ -152,7 +163,23 @@ public class KH7700ShotSync {
             }
         }
 
-        // 3) локальный журнал кратко
+        // 3) сообщение на экране (диалог «Process end» — замер завершён)
+        //    -> чат ОДИН РАЗ при появлении, до изменения текста
+        if (lastMessage.length() > 0 && !lastMessage.equals(lastMessageSent)) {
+            lastMessageSent = lastMessage;
+            String msg = "Установка №" + (serial.length() > 0 ? serial : "?")
+                    + " (warning): KH7700 — замер завершён: " + lastMessage
+                    + ", " + fmt.format(new Date(now));
+            try {
+                new utyl().SendError(msg);
+            } catch (Throwable ex) {
+                System.err.println("[KH7700ShotSync] message send failed: " + ex);
+            }
+            web.WebServer.STATUS.log("WARN", "KH7700: замер завершён (" + lastMessage + ")",
+                    "KH7700: measurement finished (" + lastMessage + ")");
+        }
+
+        // 4) локальный журнал кратко
         StringBuffer sb = new StringBuffer("KH7700: ").append(stateRu);
         if (res.running) {
             if (lastTempText.length() > 0) {
@@ -161,6 +188,8 @@ public class KH7700ShotSync {
             if (lastDataFile.length() > 0) {
                 sb.append(", файл данных ").append(lastDataFile);
             }
+        } else if (lastMessage.length() > 0) {
+            sb.append(", замер завершён (").append(lastMessage).append(")");
         }
         web.WebServer.STATUS.logVerbose("INFO", sb.toString());
     }
@@ -209,6 +238,11 @@ public class KH7700ShotSync {
     /** Имя файла данных (пусто — не распознано). */
     public static String lastDataFile() {
         return lastDataFile;
+    }
+
+    /** Текст последнего сообщения на экране (пусто — сообщения нет). */
+    public static String lastMessage() {
+        return lastMessage;
     }
 
     /** Последний аннотированный скриншот (PNG; null — ещё не снимали). */

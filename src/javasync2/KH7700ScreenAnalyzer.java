@@ -26,6 +26,11 @@ import javax.imageio.ImageIO;
  *     OCR по всему экрану, кроме полосы панели задач (свёрнутое окно
  *     распознанным считаться не должно).
  *
+ * Сообщение на экране: модальный диалог «Process end» (замер завершён) —
+ * тёмная линия-рамка 150..600 px с полосой титула, заголовок читается
+ * шаблонами GLYPHS_KH_TITLE; заголовок окна программы ищется и СВЕТЛЫМ
+ * по тёмной полосе (тема Basic/классика, 12 px — станция 0271, 1600x900).
+ *
  * В состоянии ACTIVE дополнительно распознаются поля панели «Run status»
  * (позиции заданы относительно найденного диска Abort; раскладка окна
  * фиксированная, 96 dpi):
@@ -72,6 +77,14 @@ public class KH7700ScreenAnalyzer {
         /** Границы полей значений (для аннотирования; 0 — нет). */
         public int tempBoxX, tempBoxY, tempBoxW, tempBoxH;
         public int fileBoxX, fileBoxY, fileBoxW, fileBoxH;
+        /**
+         * Сообщение на экране KH7700: модальный диалог «Process end» —
+         * «замер завершён» (null — диалога нет). Полный текст: заголовок
+         * диалога, распознанный шаблонами GLYPHS_KH_TITLE.
+         */
+        public String message;
+        /** Рамка диалога сообщения (0 — диалога нет). */
+        public int msgX, msgY, msgW, msgH;
         /** Аннотированный PNG (null — аннотировать не удалось). */
         public byte[] annotatedPng;
         /** Размер снимка (0 — снимок не удался). */
@@ -110,6 +123,49 @@ public class KH7700ScreenAnalyzer {
         ".#...#.....#...#......#...#...##.#...#",
         "..#..#.....#...#.....#.....#..#..#..##",
         "..##.#.....#..##.....#.....###....###.",
+    };
+
+    // ------------------------------------------------------------------
+    //  Заголовок окна «KH7700» СВЕТЛЫМ по ТЁМНОЙ полосе (тема Windows
+    //  Basic / классика: экраны 1600x900, станция KH7700_0271). Знаки
+    //  крупнее (12 px против 9 у темы Aero) и РАЗДЕЛЕНЫ (зазоры 4..6 px),
+    //  поэтому кластеризация «слитного кластера» не подходит — слово
+    //  «KH7700» снимается ЦЕЛИКОМ (56x12) и ищется шаблонным сравнением
+    //  по тёмным полосам заголовков (светлый текст обязан сидеть на
+    //  тёмном фоне — «#» = НЕтёмный пиксель, «.» = тёмный).
+    // ------------------------------------------------------------------
+    static final String[] TITLE_KH7700_L = {
+        "......##..##......##.########.########...####.....####..",
+        ".....##...##......##.########.########..######...######.",
+        "....##....##......##......##.......##...##..##...##..##.",
+        "...##.....##......##......#........#...##....##.##....##",
+        "..##......##......##.....##.......##...##....##.##....##",
+        ".####.....##########....##.......##....##....##.##....##",
+        "##.##.....##########....##.......##....##....##.##....##",
+        "#...##....##......##....##.......##....##....##.##....##",
+        "....##....##......##....#........#.....##....##.##....##",
+        ".....##...##......##...##.......##......##..##...##..##.",
+        ".....###..##......##...##.......##......######...######.",
+        "......##..##......##...##.......##.......####.....####..",
+    };
+
+    // ------------------------------------------------------------------
+    //  Шаблоны глифов ЗАГОЛОВКА диалога «Process end» (замер завершён;
+    //  чёрный текст на голубой полосе титула, 9 строк, станция
+    //  KH7700_0271). Распознаётся заголовок — им dialog отличается от
+    //  прочих окон и сообщений.
+    // ------------------------------------------------------------------
+    static final String[][] GLYPHS_KH_TITLE = {
+        {"P", "####.", "#...#", "#...#", "#...#", "#...#", "####.", "#....", "#....", "#...."},
+        {"r", "...", "...", "...", "###", "##.", "#..", "#..", "#..", "#.."},
+        {"o", "......", "......", "......", ".####.", "#...#.", "#....#", "#....#", "#...#.", ".####."},
+        {"c", "....", "....", "....", ".###", "#...", "#...", "#...", "#...", ".###"},
+        {"e", "......", "......", "......", ".####.", ".#..#.", "######", "#.....", ".#....", ".####."},
+        {"s", "....", "....", "....", ".##.", "#...", ".#..", "..#.", "...#", "###."},
+        {"s", "....", "....", "....", ".###", "#...", ".#..", "..##", "...#", "###."},
+        {"e", "......", "......", "......", ".####.", ".#..#.", "######", "#.....", ".#....", ".####."},
+        {"n", ".....", ".....", ".....", "####.", "##..#", "#...#", "#...#", "#...#", "#...#"},
+        {"d", ".....#", ".....#", ".....#", "..####", ".#..##", "#....#", "#....#", ".#..##", ".###.#"},
     };
 
     // ------------------------------------------------------------------
@@ -210,7 +266,10 @@ public class KH7700ScreenAnalyzer {
             res.abortH = disc[3] - disc[1] + 1;
         }
 
-        // 2) заголовок «KH7700…» -> окно программы на экране
+        // 2) заголовок «KH7700…» -> окно программы на экране. Два вида:
+        //    тёмный текст на светлой подсветке Aero (9 px) и СВЕТЛЫЙ
+        //    текст на тёмной полосе темы Basic/классика (12 px, экраны
+        //    1600x900 — станция 0271)
         int[] title = findTitle();
         if (title != null) {
             res.present = true;
@@ -218,9 +277,29 @@ public class KH7700ScreenAnalyzer {
             res.titleY = title[1];
             res.titleW = title[2] - title[0] + 1;
             res.titleH = title[3] - title[1] + 1;
+        } else {
+            title = findTitleLight();
+            if (title != null) {
+                res.present = true;
+                res.titleX = title[0];
+                res.titleY = title[1];
+                res.titleW = title[2] - title[0] + 1;
+                res.titleH = title[3] - title[1] + 1;
+            }
         }
 
-        // 3) поля значений — только в ACTIVE (в PASSIVE панель Run status
+        // 3) диалог «Process end» — замер завершён (сообщение)
+        int[] dlg = findProcessEndDialog();
+        if (dlg != null) {
+            res.present = true;
+            res.message = "Process end";
+            res.msgX = dlg[0];
+            res.msgY = dlg[1];
+            res.msgW = dlg[2] - dlg[0] + 1;
+            res.msgH = dlg[3] - dlg[1] + 1;
+        }
+
+        // 4) поля значений — только в ACTIVE (в PASSIVE панель Run status
         //    скрыта, распознавать нечего)
         if (res.running && disc != null) {
             readValueFields(res, disc[0], disc[1]);
@@ -452,6 +531,257 @@ public class KH7700ScreenAnalyzer {
             }
         }
         return false;
+    }
+
+    /**
+     * СВЕТЛЫЙ заголовок «KH7700» на тёмной полосе (тема Basic):
+     * тёмные полосы экрана (высота 10..40, длина >= 200 — заголовки
+     * окон, панель задач исключена) сканируются шаблоном TITLE_KH7700_L
+     * со сдвигом по x; «#» шаблона — пиксель НЕ тёмный (текст), «.» —
+     * тёмный (фон полосы). Допуск — 25 % пикселей (антиалиасинг).
+     * Возвращает int[]{x0, y0, x1, y1} или null.
+     */
+    static int[] findTitleLight() {
+        int tw = TITLE_KH7700_L[0].length();
+        int th = TITLE_KH7700_L.length;
+        int limit = maskH - TASKBAR_SKIP;
+        // тёмные ПОЛОСЫ: строки с >= 300 тёмными пикселями (полоса
+        // заголовка окна шире текста, градиент и белые буквы оставляют
+        // в строке 700+ тёмных пикселей); полоса — подряд идущие такие
+        // строки, x-охват — крайние тёмные колонки полосы
+        int y = 0;
+        while (y < limit) {
+            if (darkCount(y) < 300) {
+                y++;
+                continue;
+            }
+            int bandY0 = y, bandY1 = y;
+            int bx0 = maskW, bx1 = 0;
+            while (bandY1 < limit && darkCount(bandY1) >= 300) {
+                for (int x = 0; x < maskW; x++) {
+                    if (dark[bandY1][x]) {
+                        if (x < bx0) {
+                            bx0 = x;
+                        }
+                        bx1 = x;
+                    }
+                }
+                bandY1++;
+            }
+            int bandH = bandY1 - bandY0;
+            if (bandH >= 10 && bandH <= 40 && bx1 - bx0 + 1 >= 200) {
+                // y0 — ВЕРХ текста: знаки могут сидеть ниже края,
+                // измеренного на «пустом» участке полосы
+                for (int y0 = Math.max(0, bandY0 - 2); y0 <= Math.min(limit - th, bandY1 + 3); y0++) {
+                    for (int x0 = Math.max(0, bx0 - 2); x0 + tw <= Math.min(maskW, bx1 + 3); x0++) {
+                        if (matchTitleLight(x0, y0)) {
+                            return new int[]{x0, y0, x0 + tw - 1, y0 + th - 1};
+                        }
+                    }
+                }
+            }
+            y = bandY1;
+        }
+        return null;
+    }
+
+    /** Число тёмных пикселей в строке. */
+    private static int darkCount(int y) {
+        int n = 0;
+        for (int x = 0; x < maskW; x++) {
+            if (dark[y][x]) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Самый длинный тёмный отрезок строки y (>= 200 px) или null. */
+    private static int[] longDarkRun(int y) {
+        int run = 0, best = 0, bestS = -1, bestE = -1, st = -1;
+        for (int x = 0; x < maskW; x++) {
+            if (dark[y][x]) {
+                if (st < 0) {
+                    st = x;
+                }
+                run++;
+            } else {
+                if (st >= 0 && run > best) {
+                    best = run;
+                    bestS = st;
+                    bestE = x - 1;
+                }
+                st = -1;
+                run = 0;
+            }
+        }
+        if (st >= 0 && run > best) {
+            best = run;
+            bestS = st;
+            bestE = maskW - 1;
+        }
+        return best >= 200 ? new int[]{bestS, bestE} : null;
+    }
+
+    /** Сравнение шаблона TITLE_KH7700_L в точке (x0, y0): 25 % допуска. */
+    private static boolean matchTitleLight(int x0, int y0) {
+        int tw = TITLE_KH7700_L[0].length();
+        int th = TITLE_KH7700_L.length;
+        if (x0 < 0 || y0 < 0 || x0 + tw > maskW || y0 + th > maskH) {
+            return false;
+        }
+        int mism = 0;
+        for (int y = 0; y < th && mism * 4 <= tw * th; y++) {
+            for (int x = 0; x < tw; x++) {
+                boolean light = !dark[y0 + y][x0 + x]; // НЕтёмный пиксель
+                boolean tpl = TITLE_KH7700_L[y].charAt(x) == '#';
+                if (light != tpl) {
+                    mism++;
+                }
+            }
+        }
+        return mism * 4 <= tw * th; // <= 25 % несовпадений
+    }
+
+    /**
+     * Диалог «Process end» (замер завершён): тёмная линия-рамка
+     * (150..600 px), под ней — полоса титула (10..40 строк, светлая)
+     * с ЧЁРНЫМ заголовком; заголовок читается шаблонами GLYPHS_KH_TITLE
+     * и должен содержать «ocess» («Process end»). Рамка главного окна
+     * KH7700 и панель задач шире 600 px и не подходят; прочие тексты
+     * «ocess» не содержат. Возвращает int[]{x0, y0, x1, y1} (рамка
+     * титула) или null.
+     */
+    static int[] findProcessEndDialog() {
+        int limit = maskH - TASKBAR_SKIP;
+        for (int y = 0; y < limit - 10; y++) {
+            int[] top = longDarkRun(y);
+            if (top == null || top[1] - top[0] + 1 < 150) {
+                continue;
+            }
+            // полоса титула: следующая тёмная линия той же ширины 10..40 строками ниже
+            for (int d = 10; d <= 40; d++) {
+                int yy = y + d;
+                if (yy >= limit) {
+                    break;
+                }
+                int[] bot = longDarkRun(yy);
+                if (bot == null) {
+                    continue;
+                }
+                if (Math.abs(bot[0] - top[0]) > 6 || Math.abs(bot[1] - top[1]) > 6) {
+                    continue; // не рамка этого окна
+                }
+                // чёрный заголовок в полосе [y+1 .. yy-1]: читаем
+                String title = ocrTitleLine(top[0] + 3, y + 3, top[1] - 3, yy - 2);
+                if (title != null && title.toLowerCase().indexOf("ocess") >= 0) {
+                    return new int[]{top[0], y, top[1], yy};
+                }
+                break; // полоса найдена и не подошла — следующая y
+            }
+        }
+        return null;
+    }
+
+    /**
+     * OCR строки титула диалога: кластеры тёмных колонок -> шаблоны
+     * GLYPHS_KH_TITLE (пробел при зазоре >= 5). null — глифов нет.
+     */
+    private static String ocrTitleLine(int x0, int y0, int x1, int y1) {
+        StringBuffer sb = new StringBuffer();
+        int prevEnd = -1;
+        for (int x = x0; x <= x1; x++) {
+            boolean colDark = false;
+            for (int y = y0; y <= y1; y++) {
+                if (dark[y][x]) {
+                    colDark = true;
+                    break;
+                }
+            }
+            if (colDark) {
+                if (prevEnd >= 0 && x - prevEnd - 1 >= 5) {
+                    sb.append(' ');
+                }
+                int gx = x;
+                while (gx + 1 <= x1) {
+                    boolean next = false;
+                    for (int y = y0; y <= y1; y++) {
+                        if (dark[y][gx + 1]) {
+                            next = true;
+                            break;
+                        }
+                    }
+                    if (!next) {
+                        break;
+                    }
+                    gx++;
+                }
+                sb.append(matchTitleGlyph(x, y0, gx, y1));
+                prevEnd = gx;
+                x = gx;
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : null;
+    }
+
+    /** Сопоставление знака титула с GLYPHS_KH_TITLE ('?' — не распознан). */
+    private static char matchTitleGlyph(int x0, int y0, int x1, int y1) {
+        int gw = x1 - x0 + 1;
+        int gh = y1 - y0 + 1;
+        if (gw <= 0 || gh <= 0) {
+            return '?';
+        }
+        int firstDark = -1, lastDark = -1;
+        for (int y = 0; y < gh; y++) {
+            for (int x = 0; x < gw; x++) {
+                if (dark[y0 + y][x0 + x]) {
+                    if (firstDark < 0) {
+                        firstDark = y;
+                    }
+                    lastDark = y;
+                }
+            }
+        }
+        if (firstDark < 0) {
+            return '?';
+        }
+        int hgt = lastDark - firstDark + 1;
+        char best = '?';
+        int bestScore = Integer.MAX_VALUE;
+        for (int t = 0; t < GLYPHS_KH_TITLE.length; t++) {
+            String[] tpl = GLYPHS_KH_TITLE[t];
+            int tw = tpl[1].length();
+            int firstTpl = firstDarkRow(tpl), lastTpl = lastDarkRow(tpl);
+            if (firstTpl < 0) {
+                continue;
+            }
+            int thgt = lastTpl - firstTpl + 1;
+            if (Math.abs(thgt - hgt) > 2 || Math.abs(tw - gw) > 2) {
+                continue;
+            }
+            for (int dy = -1; dy <= 1; dy++) {
+                int sc = 0;
+                int maxCompare = Math.max(thgt, hgt);
+                for (int y = 0; y < maxCompare; y++) {
+                    int ry = firstDark + y;
+                    int ty = firstTpl + y + dy;
+                    for (int x = 0; x < Math.max(tw, gw); x++) {
+                        boolean rv = (ry >= 0 && ry < gh && x < gw) && dark[y0 + ry][x0 + x];
+                        boolean tv = (ty >= 1 && ty < tpl.length && x < tpl[ty].length())
+                                && tpl[ty].charAt(x) == '#';
+                        if (rv != tv) {
+                            sc++;
+                        }
+                    }
+                }
+                if (sc < bestScore) {
+                    bestScore = sc;
+                    best = tpl[0].charAt(0);
+                }
+            }
+        }
+        int cap = gw * hgt / 2 + 3;
+        return bestScore > cap ? '?' : best;
     }
 
     // ------------------------------------------------------------------
@@ -772,6 +1102,13 @@ public class KH7700ScreenAnalyzer {
                 g.drawRect(res.abortX - 6, res.abortY - 6, res.abortW + 12, res.abortH + 12);
                 boxed = true;
             }
+            if (res.msgW > 0) {
+                // рамка диалога «Process end» (замер завершён)
+                g.setColor(new java.awt.Color(0xCC0000));
+                g.setStroke(new java.awt.BasicStroke(3f));
+                g.drawRect(res.msgX - 4, res.msgY - 4, res.msgW + 8, res.msgH + 8);
+                boxed = true;
+            }
             if (res.titleW > 0) {
                 // рамка заголовка окна «KH7700…»
                 g.setColor(new java.awt.Color(0x0033CC));
@@ -799,6 +1136,8 @@ public class KH7700ScreenAnalyzer {
                     if (res.dataFile != null && res.dataFile.length() > 0) {
                         label += "  Файл: " + res.dataFile;
                     }
+                } else if (res.message != null) {
+                    label = "KH7700: Замер завершён (" + res.message + ")";
                 }
             } else {
                 label = "KH7700: окна на экране не найдены";

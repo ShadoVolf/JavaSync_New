@@ -54,8 +54,19 @@ import javax.imageio.ImageIO;
  *      цифры, дефисы и буквы («211226-5ch1»).
  *   6. Сообщение на экране: диалог «Status» (кнопка OK) или
  *      «Chamber Timeout» (кнопки Retry/Cancel) — текст сообщения
- *      распознаётся интерфейсным шрифтом.
- *   7. Снимок аннотируется: рамки вокруг индикаторов, полей, имени файла
+ *      распознаётся интерфейсным шрифтом. Пара «O»+«K» подтверждается
+ *      ГЕОМЕТРИЕЙ КНОПКИ (нижняя грань под парой + верхняя грань или
+ *      ребро), иначе «O» и «K» находятся в произвольном тексте таблиц
+ *      (C1/L Run Information) и иконок, где никакого сообщения нет.
+ *      Варианты Win10 rev 8.00 и WinXP rev 6.92 (Setup_M_Type 27)
+ *      разбираются одними правилами: у XP рёбра рамки диалога темнее
+ *      порога и исключаются при разбивке строк (иначе заголовок
+ *      диалога склеивается с текстом в «строку» 70+ px).
+ *   7. «Run Finished …» / «Run Stopped …» (статус-бар окна или
+ *      диалог) — камера СТОИТ, несмотря на красный индикатор СТАРТ/
+ *      СТОП: цикл уже завершился, индикатор остаётся до закрытия
+ *      диалога. Статус-бар — нижняя строка текста окна камеры.
+ *   8. Снимок аннотируется: рамки вокруг индикаторов, полей, имени файла
  *      установки в заголовке и сообщения; подписи крупным шрифтом — на
  *      сервере оператору не нужно искать цифры самому.
  *
@@ -592,8 +603,102 @@ public class W2200ScreenAnalyzer {
             res.msgW = mi.w;
             res.msgH = mi.h;
         }
+        // Сообщение «Run Finished» / «Run Stopped» на экране: камера с
+        // этим сообщением СТОИТ — НЕСМОТРЯ на состояние индикатора
+        // СТАРТ/СТОП (цикл уже завершился, а красный индикатор остаётся
+        // до закрытия диалога). Признак в двух местах:
+        //   1) СТАТУС-БАР каждого окна камеры (нижняя строка текста
+        //      окна) — «Run Finished 25-Dec-2026 07:18:20...»;
+        //   2) МОДАЛЬНЫЙ ДИАЛОГ над окном камеры (окна камер идут
+        //      сверху вниз: диалог относится к последней камере, чей
+        //      индикатор выше него).
+        for (int i = 0; i < res.chambers.size(); i++) {
+            ChamberInfo ci = (ChamberInfo) res.chambers.get(i);
+            int nextIndY = i + 1 < inds.size() ? ((int[]) inds.get(i + 1))[1] : -1;
+            String bar = readChamberStatusBar(ci, nextIndY);
+            if (isRunEndedText(bar)) {
+                ci.running = false;
+            }
+        }
+        if (mi != null && isRunEndedText(mi.text)) {
+            int ch = chamberIndexAt(mi.y + mi.h / 2, inds);
+            for (int i = 0; i < res.chambers.size(); i++) {
+                ChamberInfo ci = (ChamberInfo) res.chambers.get(i);
+                if (ci.chamber == ch) {
+                    ci.running = false;
+                }
+            }
+        }
         res.annotatedPng = annotate(img, res);
         return res;
+    }
+
+    /**
+     * Текст сообщения говорит о ЗАВЕРШЕНИИ цикла («Run Finished …» /
+     * «Run Stopped by Operator …»): фрагменты без первых букв —
+     * заглавные R/F/S в строке статуса прорисованы иначе и читаются
+     * неправильно («un Pinished»), строчные «inish»/«un topped»
+     * читаются устойчиво.
+     */
+    static boolean isRunEndedText(String text) {
+        if (text == null) {
+            return false;
+        }
+        String low = text.toLowerCase();
+        return low.indexOf("inish") >= 0 || low.indexOf("un topped") >= 0;
+    }
+
+    /**
+     * Номер камеры, над чьим окном находится точка (диалог принадлежит
+     * окну камеры). Окна камер идут сверху вниз, окно камеры i — от её
+     * индикатора до индикатора следующей: диалог ниже индикатора
+     * камеры i, но выше индикатора камеры i+1, принадлежит камере i+1.
+     */
+    static int chamberIndexAt(int y, List inds) {
+        int cnt = 0;
+        for (int i = 0; i < inds.size(); i++) {
+            if (((int[]) inds.get(i))[1] <= y) {
+                cnt++;
+            }
+        }
+        return Math.max(1, cnt);
+    }
+
+    /**
+     * Статус-бар окна камеры: НИЖНЯЯ строка текста окна (полоса поиска —
+     * от полей значений вниз до заголовка следующего окна камеры, у
+     * последней камеры — до панели задач). Рамки окон и панели задач —
+     * сплошные тёмные линии — отбрасываются (это не текст); колонки
+     * рамки окна (вертикали) не мешают разбивке на строки. Строка
+     * статуса: «Run Finished 25-Dec-2026 07:18:20...», «Ready»,
+     * «Measuring setup parameters [A022]...» (Win10 rev 8.00, Segoe UI)
+     * и «Run Finished 26-Dec-2026 16:07:08...» (XP rev 6.92) — один
+     * набор шаблонов GLYPHS_UI читает оба варианта.
+     */
+    static String readChamberStatusBar(ChamberInfo ci, int nextIndY) {
+        int y0 = ci.indY + ci.indH + 40; // ниже полей значений камеры
+        int y1 = nextIndY > 0 ? nextIndY - 100 : maskH - 31;
+        if (y1 - y0 < 12 || y0 < 0) {
+            return null;
+        }
+        List lines = textLinesNoVerticals(darkLo, 0, y0, maskW - 1, y1, 2);
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            int[] ln = (int[]) lines.get(i);
+            int h = ln[1] - ln[0] + 1;
+            if (h < 5 || h > 14) {
+                continue; // не строка текста
+            }
+            // сплошная тёмная линия (рамка окна/панели задач) — не текст;
+            // 200 px: рамка окна 800+ px, панель задач во всю ширину, а
+            // кромка панели статус-бара (119 px, входит в строку текста
+            // верхним рядом) — не рамка
+            if (solidRunLen(darkLo, 0, maskW - 1, ln[0]) >= 200
+                    || solidRunLen(darkLo, 0, maskW - 1, ln[1]) >= 200) {
+                continue;
+            }
+            return recognizeUI(darkLo, 0, ln[0], maskW - 1, ln[1], true);
+        }
+        return null;
     }
 
     /**
@@ -850,10 +955,10 @@ public class W2200ScreenAnalyzer {
      */
     static int[] stripBorderRows(boolean[][] mask, int x0, int x1, int y0, int y1) {
         int top = y0, bottom = y1;
-        while (top <= bottom && solidRunLen(mask, x0, x1, top) >= 50) {
+        while (top <= bottom && solidRowWithoutText(mask, x0, x1, top)) {
             top++;
         }
-        while (bottom >= top && solidRunLen(mask, x0, x1, bottom) >= 50) {
+        while (bottom >= top && solidRowWithoutText(mask, x0, x1, bottom)) {
             bottom--;
         }
         if (bottom - top + 1 < 5) {
@@ -862,8 +967,43 @@ public class W2200ScreenAnalyzer {
         return new int[]{top, bottom};
     }
 
+    /**
+     * Строка — СПЛОШНАЯ РАМКА без текста: есть отрезок >= 50 px, и ВНЕ
+     * его (±2) тёмных пикселей меньше 2. Сплошная полоса с текстом на
+     * тех же строках (полоса баннера за диалогом) рамкой НЕ считается.
+     */
+    private static boolean solidRowWithoutText(boolean[][] mask, int x0, int x1, int y) {
+        int run = 0, maxRun = 0, maxRunEnd = -1;
+        for (int x = x0; x <= x1; x++) {
+            if (mask[y][x]) {
+                run++;
+                if (run > maxRun) {
+                    maxRun = run;
+                    maxRunEnd = x;
+                }
+            } else {
+                run = 0;
+            }
+        }
+        if (maxRun < 50) {
+            return false;
+        }
+        int barS = Math.max(x0, maxRunEnd - maxRun + 1 - 2);
+        int barE = Math.min(x1, maxRunEnd + 2);
+        int outside = 0;
+        for (int x = x0; x <= x1 && outside < 2; x++) {
+            if (x >= barS && x <= barE) {
+                continue;
+            }
+            if (mask[y][x]) {
+                outside++;
+            }
+        }
+        return outside < 2;
+    }
+
     /** Самый длинный горизонтальный тёмный отрезок в строке. */
-    private static int solidRunLen(boolean[][] mask, int x0, int x1, int y) {
+    static int solidRunLen(boolean[][] mask, int x0, int x1, int y) {
         int best = 0, run = 0;
         for (int x = x0; x <= x1; x++) {
             if (mask[y][x]) {
@@ -939,6 +1079,94 @@ public class W2200ScreenAnalyzer {
         }
         if (inLine && y1 + 1 - start >= 5) {
             out.add(new int[]{start, y1});
+        }
+        return out;
+    }
+
+    /**
+     * Строки текста без ДЛИННЫХ ВЕРТИКАЛЬНЫХ линий и СПЛОШНЫХ ПОЛОС:
+     * колонки с тёмным вертикальным пробегом >= 40 строк (рёбра рамки
+     * диалога, рамка окна) не учитываются при подсчёте тёмных пикселей
+     * строки, а строки со сплошным тёмным отрезком >= 40 px (баннер
+     * аннотации «СООБЩЕНИЕ», рамка-выделение текста, кромки окна)
+     * считаются РАЗДЕЛИТЕЛЯМИ — разрывают строку. Без этого рамка
+     * диалога Win-классики (Setup_M_Type 27, Windows XP) склеивает
+     * заголовок диалога с текстом в одну «строку» 70+ px, а баннер
+     * аннотации (на снимках, сохранённых сервером с рамками) — с
+     * текстом сообщения в строку 40+ px.
+     */
+    static List textLinesNoVerticals(boolean[][] mask, int x0, int y0, int x1, int y1, int minCnt) {
+        int w = x1 - x0 + 1;
+        // копия окна, в которой стёрты ДЛИННЫЕ ВЕРТИКАЛЬНЫЕ ПРОБЕГИ
+        // (>= 20 строк — не текст: рамки диалогов/окон 40+, баннер
+        // аннотации 24, тёмная ячейка таблицы ~20; глиф не выше 12,
+        // ЖИРНЫЙ текст диалогов XP — до 16). Стирается ТОЛЬКО САМ
+        // ПРОБЕГ: баннер висит НАД текстом сообщения на тех же x —
+        // столбец целиком стирать нельзя, пропадёт текст под баннером
+        boolean[][] mm = new boolean[y1 - y0 + 1][w];
+        for (int y = y0; y <= y1; y++) {
+            System.arraycopy(mask[y], x0, mm[y - y0], 0, w);
+        }
+        for (int x = 0; x < w; x++) {
+            int run = 0;
+            for (int y = 0; y <= y1 - y0; y++) {
+                if (mm[y][x]) {
+                    run++;
+                } else {
+                    if (run >= 20) {
+                        for (int k = y - run; k < y; k++) {
+                            mm[k][x] = false;
+                        }
+                    }
+                    run = 0;
+                }
+            }
+            if (run >= 20) {
+                for (int k = y1 - y0 + 1 - run; k <= y1 - y0; k++) {
+                    mm[k][x] = false;
+                }
+            }
+        }
+        List out = new ArrayList();
+        boolean inLine = false;
+        int start = 0;
+        for (int y = 0; y <= y1 - y0; y++) {
+            int dark = 0, firstX = -1, lastX = -1;
+            for (int x = 0; x < w; x++) {
+                if (mm[y][x]) {
+                    dark++;
+                    if (firstX < 0) {
+                        firstX = x;
+                    }
+                    lastX = x;
+                }
+            }
+            // строка ТЕКСТА (тёмные знаки на светлом фоне) занимает
+            // ~30..60 % своего размаха; «ИНВЕРСНЫЙ» текст (баннер
+            // аннотации — тёмная плашка с белыми буквами, сплошная
+            // полоса рамки/кромки, тёмная ячейка таблицы) — 70..100 %.
+            // Строки с плотностью >= 70 % — РАЗДЕЛИТЕЛИ: баннер на
+            // сохранённых сервером снимках не должен склеиваться с
+            // текстом сообщения и разрезать его
+            boolean textRow = false;
+            if (dark >= minCnt && firstX >= 0) {
+                int span = lastX - firstX + 1;
+                if (span < 20 || dark * 10 < span * 7) {
+                    textRow = true;
+                }
+            }
+            if (textRow && !inLine) {
+                inLine = true;
+                start = y;
+            } else if (!textRow && inLine) {
+                inLine = false;
+                if (y - start >= 5) {
+                    out.add(new int[]{start + y0, y - 1 + y0});
+                }
+            }
+        }
+        if (inLine && y1 + 1 - (start + y0) >= 5) {
+            out.add(new int[]{start + y0, y1});
         }
         return out;
     }
@@ -1400,12 +1628,20 @@ public class W2200ScreenAnalyzer {
                     boolean bLine = hasRunCounterpart(b, y);
                     boolean aEdge = aLine || hasVerticalEdge(a, y);
                     boolean bEdge = bLine || hasVerticalEdge(b, y);
-                    if (aEdge && bEdge && (aLine || bLine)) {
-                        // текст над кнопками (верхняя подходящая строка)
+                    // КНОПКИ изнутри СВЕТЛЫЕ (серые с тёмным текстом);
+                    // залитая тёмным ячейка таблицы Run Information тоже
+                    // даёт пару «граней» с парной линией (высота ячейки
+                    // 14..30) — но внутри она тёмная (>= 60 % пикселей)
+                    boolean aInteriorOk = !aLine || runInteriorIsLight(a, y);
+                    boolean bInteriorOk = !bLine || runInteriorIsLight(b, y);
+                    if (aEdge && bEdge && (aLine || bLine) && aInteriorOk && bInteriorOk) {
+                        // текст над кнопками (верхняя подходящая строка);
+                        // вертикали рамки диалога не склеивают строки
+                        // (диалоги Win-классики — см. textLinesNoVerticals)
                         int wx0 = Math.max(0, a[0] - 100), wx1 = Math.min(maskW - 1, b[1] + 60);
-                        List rows = textLines(darkLo, wx0, Math.max(0, y - 90), wx1, y - 6, 2);
+                        List rows = textLinesNoVerticals(darkLo, wx0, Math.max(0, y - 90), wx1, y - 6, 2);
                         for (int ri = 0; ri < rows.size(); ri++) {
-                            MessageInfo mi = readMessageLine(img, (int[]) rows.get(ri), wx0, wx1, 130);
+                            MessageInfo mi = readMessageLine(img, (int[]) rows.get(ri), wx0, wx1, 130, a[0], b[1]);
                             if (mi != null) {
                                 return mi;
                             }
@@ -1435,6 +1671,46 @@ public class W2200ScreenAnalyzer {
             }
         }
         return false;
+    }
+
+    /**
+     * ВНУТРЕННОСТЬ кнопки СВЕТЛАЯ: между гранью и её парной линией
+     * (14..30 строк, та же ширина ±3) — серый фон кнопки с тёмным
+     * текстом (< 60 % тёмного). Тёмная ЗАЛИТКА (ячейка таблицы) — не
+     * кнопка. Парной линии нет — считаем светлой (кнопка подтверждена
+     * только ребром, JPEG мог съесть линию).
+     */
+    private static boolean runInteriorIsLight(int[] run, int y) {
+        for (int dir = -1; dir <= 1; dir += 2) {
+            for (int d = 14; d <= 30; d++) {
+                int yy = y + dir * d;
+                if (yy < 0 || yy >= maskH) {
+                    continue;
+                }
+                List runs = darkRuns(darkLo, yy, 40, 130);
+                for (int k = 0; k < runs.size(); k++) {
+                    int[] r = (int[]) runs.get(k);
+                    if (Math.abs(r[0] - run[0]) <= 3 && Math.abs(r[1] - run[1]) <= 3) {
+                        int mid = y + dir * Math.max(3, d / 2);
+                        if (mid < 0 || mid >= maskH) {
+                            return true;
+                        }
+                        int len = run[1] - run[0] - 3;
+                        if (len <= 0) {
+                            return true;
+                        }
+                        int darkCnt = 0;
+                        for (int x = run[0] + 2; x <= run[1] - 2; x++) {
+                            if (darkLo[mid][x]) {
+                                darkCnt++;
+                            }
+                        }
+                        return darkCnt * 10 < len * 6; // < 60 % тёмного
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     /** Есть ли вертикальное ребро (бок кнопки) у края линии: колонка
@@ -1488,12 +1764,26 @@ public class W2200ScreenAnalyzer {
      * Пара глифов «O»+«K» (кнопка OK диалога «Status»). Проверки шире
      * прежних: у активного окна W-2200 кнопка крупнее — «O» 4..10 px,
      * «K» 3..8 px, зазор между ними до 8 px, высота строки 8..11.
+     *
+     * Пара — КНОПКА, а не случайные буквы: под парой (1..10 строк) —
+     * тёмная НИЖНЯЯ ГРАНЬ кнопки (отрезок 20..110 px), причём пара
+     * сидит ВНУТРИ грани с полями >= 8 px (у ложной пары «Off» в поле
+     * значения текст прижат к левой рамке поля — поля нет), и у кнопки
+     * есть либо верхняя грань (14..35 строк выше, тот же отрезок ±6),
+     * либо вертикальное ребро >= 10 строк у края (у кнопки Win10 видны
+     * только нижняя грань и правое ребро). Пары глифов в полосе панели
+     * задач не рассматриваются: светлые цифры часов/кнопок в тёмной
+     * панели дают произвольные «пары» и «грани».
      */
     static MessageInfo findOkButtonMessage(BufferedImage img) {
+        int taskbarSkip = Math.max(1, maskH - 45);
         for (int y = 0; y + 12 <= maskH; y++) {
             for (int hh = 8; hh <= 11; hh++) {
+                if (y + hh >= taskbarSkip) {
+                    continue; // панель задач
+                }
                 List gl = clustersSingle(darkLo, 0, maskW - 1, y, y + hh);
-                if (gl.size() < 2 || gl.size() > 60) {
+                if (gl.size() < 2 || gl.size() > 500) {
                     continue;
                 }
                 for (int k = 0; k + 1 < gl.size(); k++) {
@@ -1510,19 +1800,124 @@ public class W2200ScreenAnalyzer {
                     if (matchGlyphT(darkLo, b[0], y, b[1], y + hh, GLYPHS_UI, 0) != 'K') {
                         continue;
                     }
-                    int wx0 = Math.max(0, a[0] - 300);
-                    int wx1 = Math.min(maskW - 1, b[1] + 120);
-                    List rows = textLines(darkLo, wx0, Math.max(0, y - 90), wx1, y - 6, 2);
+                    int[] btn = okButtonEdge(a[0], b[1], y + hh);
+                    if (btn == null) {
+                        continue; // под парой нет грани кнопки — ложная пара
+                    }
+                    if (!buttonHasTopOrEdge(btn)) {
+                        continue; // грань есть, но это не кнопка (рамка поля и т.п.)
+                    }
+                    int wx0 = Math.max(0, a[0] - 400);
+                    int wx1 = Math.min(maskW - 1, b[1] + 400);
+                    List rows = textLinesNoVerticals(darkLo, wx0, Math.max(0, y - 90), wx1, y - 6, 2);
+                    // кандидаты СНИЗУ ВВЕРХ; текст сообщения всегда над
+                    // кнопкой В ПРЕДЕЛАХ ШИРИНЫ ДИАЛОГА — сначала нижняя
+                    // из строк, чей распознанный текст пересекается с
+                    // кнопкой по x (строки таблицы за диалогом кнопку не
+                    // пересекают), иначе нижняя строка
+                    List cands = new ArrayList();
                     for (int ri = rows.size() - 1; ri >= 0; ri--) {
-                        MessageInfo mi = readMessageLine(img, (int[]) rows.get(ri), wx0, wx1, 110);
+                        int[] ln = (int[]) rows.get(ri);
+                        if (y - ln[1] < 10) {
+                            // строка на высоте САМОЙ КНОПКИ (кнопка выше
+                            // своей пары глифов): в ней — текст таблицы
+                            // установки ЗА диалогом, не текст сообщения
+                            continue;
+                        }
+                        MessageInfo mi = readMessageLine(img, ln, wx0, wx1, 110, a[0], b[1]);
                         if (mi != null) {
+                            cands.add(mi);
+                        }
+                    }
+                    for (int ci = 0; ci < cands.size(); ci++) {
+                        MessageInfo mi = (MessageInfo) cands.get(ci);
+                        if (mi.x <= b[1] + 20 && mi.x + mi.w >= a[0] - 20) {
                             return mi;
                         }
+                    }
+                    if (!cands.isEmpty()) {
+                        return (MessageInfo) cands.get(0);
                     }
                 }
             }
         }
         return null;
+    }
+
+    /** Есть ли в строках ln[0..1] тёмный пиксель в полосе x0..x1. */
+    static boolean lineTouchesX(int[] ln, int x0, int x1) {
+        x0 = Math.max(0, x0);
+        x1 = Math.min(maskW - 1, x1);
+        if (x1 < x0) {
+            return false;
+        }
+        for (int y = ln[0]; y <= ln[1]; y++) {
+            for (int x = x0; x <= x1; x++) {
+                if (darkLo[y][x]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Нижняя грань кнопки под парой «O»+«K»: тёмный отрезок 20..110 px
+     * в строках [pairY1+1 .. pairY1+10], накрывающий пару с полями
+     * >= 8 px слева и справа. Возвращает int[]{x0, x1, y} или null.
+     */
+    private static int[] okButtonEdge(int a0, int b1, int pairY1) {
+        for (int y = pairY1 + 1; y <= pairY1 + 10 && y < maskH; y++) {
+            List runs = darkRuns(darkLo, y, 20, 110);
+            for (int k = 0; k < runs.size(); k++) {
+                int[] r = (int[]) runs.get(k);
+                if (r[0] <= a0 - 8 && r[1] >= b1 + 8) {
+                    return new int[]{r[0], r[1], y};
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Признак КНОПКИ у нижней грани: либо парная верхняя грань
+     * (14..35 строк выше, отрезок той же ширины ±6 — рамка кнопки
+     * Win-классики), либо вертикальное ребро (>= 10 тёмных строк из
+     * 30 над гранью у её края, допуск ±4 px — у кнопки Win10 правое
+     * ребро выступает за нижнюю грань на 4 px).
+     */
+    private static boolean buttonHasTopOrEdge(int[] btn) {
+        for (int d = 14; d <= 35; d++) {
+            int yy = btn[2] - d;
+            if (yy < 0) {
+                break;
+            }
+            List runs = darkRuns(darkLo, yy, 20, 110);
+            for (int k = 0; k < runs.size(); k++) {
+                int[] r = (int[]) runs.get(k);
+                if (Math.abs(r[0] - btn[0]) <= 6 && Math.abs(r[1] - btn[1]) <= 6) {
+                    return true;
+                }
+            }
+        }
+        for (int dx = 0; dx <= 4; dx++) {
+            for (int side = 0; side <= 1; side++) {
+                int x = side == 0 ? btn[0] + dx : btn[1] - dx;
+                if (x < 0 || x >= maskW) {
+                    continue;
+                }
+                int dark = 0;
+                for (int y = Math.max(0, btn[2] - 30); y < btn[2]; y++) {
+                    if (darkLo[y][x]) {
+                        dark++;
+                    }
+                }
+                if (dark >= 10) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -1538,11 +1933,16 @@ public class W2200ScreenAnalyzer {
      * баннер «СООБЩЕНИЕ» ниже порога) -> если строка высокая (15-30):
      * это текст в РАМКЕ-ВЫДЕЛЕНИИ — срезать вертикали рамки по её краям
      * (рамка шире текста, её вертикали срастаются с краями букв) и
-     * сплошные строки рамки -> оставить самую длинную группу глифов
-     * (промежутки >= 20 px — мусор за пределами диалога) -> распознавание
-     * интерфейсным шрифтом, >= 5 известных глифов, ширина <= 400.
+     * сплошные строки рамки -> группа глифов: ПРИОРИТЕТ у групп,
+     * пересекающихся по x с КНОПКОЙ (btnX0..btnX1, экранная координата;
+     * на тех же строках за диалогом виден текст таблицы Run Information —
+     * он ДЛИННЕЕ текста сообщения, но с кнопкой не пересекается), иначе
+     * самая длинная (промежутки >= 20 px — мусор за пределами диалога)
+     * -> распознавание интерфейсным шрифтом, >= 5 известных глифов,
+     * ширина <= 400.
      */
-    private static MessageInfo readMessageLine(BufferedImage img, int[] ln0, int wx0, int wx1, int thr) {
+    static MessageInfo readMessageLine(BufferedImage img, int[] ln0, int wx0, int wx1, int thr,
+                                       int btnX0, int btnX1) {
         int mh = ln0[1] - ln0[0] + 1;
         if (mh < 7 || mh > 30) {
             return null;
@@ -1561,68 +1961,82 @@ public class W2200ScreenAnalyzer {
                 m[y][x] = lumAt(img, ws + x, rs + y) < thr;
             }
         }
-        // тонкие ДЛИННЫЕ вертикали (рёбра диалогового окна, 40+ строк; рамка
-        // выделения и баннер «СООБЩЕНИЕ» ниже — их не трогаем). Если
-        // соседние колонки (±3) тоже длинные, это широкая область — мимо
-        boolean[] longRun = new boolean[w];
+        // стереть ДЛИННЫЕ ВЕРТИКАЛЬНЫЕ ПРОБЕГИ (>= 20 строк — не
+        // текст; глиф не выше 12, ЖИРНЫЙ текст диалогов XP — до 16):
+        // рёбра рамки диалога (40+), тёмные ячейки таблицы (~20) и
+        // БАННЕР АННОТАЦИИ «СООБЩЕНИЕ» (24 строки, тёмная плашка с
+        // белым текстом). Стирается ТОЛЬКО САМ ПРОБЕГ: баннер висит
+        // НАД текстом сообщения на тех же x — столбец целиком стирать
+        // нельзя, пропадёт текст под баннером
         for (int x = 0; x < w; x++) {
-            int run = 0, maxRun = 0;
+            int run = 0;
             for (int y = 0; y < hh; y++) {
                 if (m[y][x]) {
                     run++;
-                    if (run > maxRun) {
-                        maxRun = run;
-                    }
                 } else {
+                    if (run >= 20) {
+                        for (int k = y - run; k < y; k++) {
+                            m[k][x] = false;
+                        }
+                    }
                     run = 0;
                 }
             }
-            longRun[x] = maxRun >= 40;
-        }
-        for (int x = 0; x < w; x++) {
-            if (!longRun[x]) {
-                continue;
-            }
-            boolean nbr = (x >= 3 && longRun[x - 3]) || (x + 3 < w && longRun[x + 3]);
-            if (nbr) {
-                continue; // часть широкой области
-            }
-            for (int y = 0; y < hh; y++) {
-                m[y][x] = false;
+            if (run >= 20) {
+                for (int k = hh - run; k < hh; k++) {
+                    m[k][x] = false;
+                }
             }
         }
         // строка в локальных координатах
         int ly0 = ln0[0] - rs, ly1 = ln0[1] - rs;
         int[] ln = new int[]{ly0, ly1};
-        if (mh > 14) {
-            // рамка-выделение вокруг текста: сплошные строки сверху/снизу.
-            // Сначала убрать ВЕРТИКАЛИ рамки по её краям — они срастаются
-            // с краями букв (вторая «p» в «Stopped»): рамка шире текста,
-            // её вертикали — крайние тёмные колонки сплошной строки рамки
-            int top = ly0;
-            while (top <= ly1 && solidRunLen(m, 0, w - 1, top) < 50) {
-                top++;
+        // РАМКА-ВЫДЕЛЕНИЕ вокруг текста (красная, у «Run Finished…»):
+        // сплошные строки рамки шире текста, её вертикали срастаются с
+        // краями букв («Rrrn» вместо «Run»). Ищем сплошную строку (>= 50
+        // px) РЯДОМ со строкой текста (в пределах ±6) и срезаем стойки
+        // рамки ПО КРАЯМ СПЛОШНОГО ОТРЕЗКА — сама строка текста рамки
+        // не касается (сплошные строки — разделители строк, см.
+        // textLinesNoVerticals, в строку текста не попадают)
+        int fr = -1;
+        for (int d = 0; d <= 6 && fr < 0; d++) {
+            if (ly0 - d >= 0 && solidRunLen(m, 0, w - 1, ly0 - d) >= 50) {
+                fr = ly0 - d;
+            } else if (ly1 + d < hh && solidRunLen(m, 0, w - 1, ly1 + d) >= 50) {
+                fr = ly1 + d;
             }
-            if (top > ly0) {
-                int bx0 = -1, bx1 = -1;
-                for (int x = 0; x < w; x++) {
-                    if (m[top][x]) {
-                        if (bx0 < 0) {
-                            bx0 = x;
-                        }
-                        bx1 = x;
+        }
+        if (fr >= 0) {
+            int runS = -1, runE = -1, best = 0, run = 0, st = -1;
+            for (int x = 0; x < w; x++) {
+                if (m[fr][x]) {
+                    if (st < 0) {
+                        st = x;
+                    }
+                    run++;
+                } else {
+                    if (st >= 0 && run > best) {
+                        best = run;
+                        runS = st;
+                        runE = x - 1;
+                    }
+                    st = -1;
+                    run = 0;
+                }
+            }
+            if (st >= 0 && run > best) {
+                runS = st;
+                runE = w - 1;
+            }
+            if (runS >= 0) {
+                for (int x = runS; x <= runS + 4 && x < w; x++) {
+                    for (int y = ly0; y <= ly1; y++) {
+                        m[y][x] = false;
                     }
                 }
-                if (bx0 >= 0) {
-                    for (int x = bx0; x <= bx0 + 4 && x < w; x++) {
-                        for (int y = ly0; y <= ly1; y++) {
-                            m[y][x] = false;
-                        }
-                    }
-                    for (int x = Math.max(0, bx1 - 4); x <= bx1; x++) {
-                        for (int y = ly0; y <= ly1; y++) {
-                            m[y][x] = false;
-                        }
+                for (int x = Math.max(0, runE - 4); x <= runE; x++) {
+                    for (int y = ly0; y <= ly1; y++) {
+                        m[y][x] = false;
                     }
                 }
             }
@@ -1630,17 +2044,18 @@ public class W2200ScreenAnalyzer {
             if (ln == null) {
                 return null;
             }
-            mh = ln[1] - ln[0] + 1;
-            if (mh < 7 || mh > 14) {
-                return null;
-            }
         }
         List gl = clustersSingle(m, 0, w - 1, ln[0], ln[1]);
         if (gl.isEmpty()) {
             return null;
         }
-        // самая длинная группа глифов (промежутки >= 20 px — мусор)
+        // группа глифов: приоритет — пересекающаяся по x с КНОПКОЙ
+        // (текст таблицы за диалогом длиннее, но кнопки не касается),
+        // иначе самая длинная (промежутки >= 20 px — мусор)
+        int lb0 = btnX0 >= 0 ? btnX0 - ws - 20 : Integer.MAX_VALUE;
+        int lb1 = btnX0 >= 0 ? btnX1 - ws + 20 : Integer.MIN_VALUE;
         int bestS = 0, bestCnt = 0, bestE = 0;
+        int ovS = 0, ovCnt = 0, ovE = 0;
         int segS = 0;
         for (int k = 0; k <= gl.size(); k++) {
             boolean end = k == gl.size();
@@ -1652,23 +2067,56 @@ public class W2200ScreenAnalyzer {
                 }
             }
             if (end) {
+                int[] gFirst = (int[]) gl.get(segS);
+                int[] gLast = (int[]) gl.get(k - 1);
                 if (k - segS > bestCnt) {
                     bestCnt = k - segS;
                     bestS = segS;
                     bestE = k - 1;
                 }
+                if (k - segS > ovCnt && gFirst[0] <= lb1 && gLast[1] >= lb0) {
+                    ovCnt = k - segS;
+                    ovS = segS;
+                    ovE = k - 1;
+                }
                 segS = k;
             }
+        }
+        if (ovCnt >= 2) {
+            bestCnt = ovCnt;
+            bestS = ovS;
+            bestE = ovE;
         }
         if (bestCnt < 2) {
             return null;
         }
         int[] first = (int[]) gl.get(bestS);
         int[] last = (int[]) gl.get(bestE);
-        if (last[1] - first[0] + 1 > 400) {
+        if (last[1] - first[0] + 1 > 700) {
             return null;
         }
-        String txt = recognizeUI(m, first[0], ln[0], last[1], ln[1], true);
+        // строки ВЫБРАННОЙ группы глифов: на тех же строках за диалогом
+        // идёт текст таблицы — группа даёт свою высоту текста (7..16);
+        // глифы выравниваются по своим тёмным строкам (matchGlyphT)
+        int ty0 = -1, ty1 = -1;
+        for (int y = ln[0]; y <= ln[1]; y++) {
+            for (int k = bestS; k <= bestE; k++) {
+                int[] g = (int[]) gl.get(k);
+                for (int x = g[0]; x <= g[1]; x++) {
+                    if (m[y][x]) {
+                        if (ty0 < 0) {
+                            ty0 = y;
+                        }
+                        ty1 = y;
+                        break;
+                    }
+                }
+            }
+        }
+        if (ty0 < 0 || ty1 - ty0 + 1 < 5 || ty1 - ty0 + 1 > 16) {
+            return null;
+        }
+        String txt = recognizeUI(m, first[0], ty0, last[1], ty1, true);
         // рамка-выделение по краям даёт «?» — срезаем
         while (txt.length() > 0 && txt.charAt(0) == '?') {
             txt = txt.substring(1);
@@ -1686,9 +2134,9 @@ public class W2200ScreenAnalyzer {
             MessageInfo mi = new MessageInfo();
             mi.text = txt;
             mi.x = ws + first[0] - 4;
-            mi.y = rs + ln[0] - 3;
+            mi.y = rs + ty0 - 3;
             mi.w = last[1] - first[0] + 9;
-            mi.h = mh + 6;
+            mi.h = ty1 - ty0 + 6;
             return mi;
         }
         return null;

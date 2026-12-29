@@ -18,9 +18,11 @@ import java.util.List;
  *     ScreenW/ScreenH/Chambers/HasWarning/HasError), строка на КАЖДУЮ
  *     камеру (Camera=1|2, Status=RUN|STOP, температура — в
  *     Actual/ActualTemp), плюс ключи TTS-100: Device=TTS100,
- *     State=RUN|IDLE|ERROR|UNKNOWN, Message — текст строки статуса.
- *     Status=RUN для RUN и ERROR (тест в процессе), STOP для IDLE/UNKNOWN;
- *     Alarm=OK или «ERROR: <сообщение>»;
+ *     State=RUN|IDLE|ERROR|UNKNOWN|NOT_VISIBLE, Message — текст строки
+ *     статуса. Status=RUN для RUN и ERROR (тест в процессе), STOP для
+ *     IDLE/UNKNOWN/NOT_VISIBLE; Alarm=OK или «ERROR: <сообщение>»;
+ *     NOT_VISIBLE — панелей камер на экране нет, окно найдено по титулу
+ *     «Temperature Test»: обе камеры «Стоим (камеры не видны)»;
  *   - скриншот: FileName вида TTS100_<Serial>_<ГГГГММДД_ЧЧММСС>.png,
  *     Device=TTS100.
  *
@@ -271,6 +273,12 @@ public class TTSShotSync {
      *     чтобы мигание IDLE&lt;-&gt;UNKNOWN не спамило чат.
      */
     static boolean chatSendDecision(Integer cam, String state, String norm) {
+        if (TTSScreenAnalyzer.STATE_NOT_VISIBLE.equals(state)) {
+            // панели камер не видны (окно найдено по титулу): только журнал,
+            // чат молчит и ключ не трогаем — возврат камер в кадр уйдёт в чат
+            // по своей фазе как обычно
+            return false;
+        }
         if (TTSScreenAnalyzer.STATE_RUN.equals(state)) {
             // фаза работы: чат молчит, ключ сбрасываем — следующее
             // завершение теста/ошибка уйдут в чат заново

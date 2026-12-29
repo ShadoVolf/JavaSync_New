@@ -28,6 +28,14 @@ import javax.imageio.ImageIO;
  * и строчной c этого шрифта на экране нет (проверено на реальном скришоте)
  * — классификация не зависит от них.
  *
+ * Окно TTS-100 определяется по ТИТУЛУ «Temperature Test»: тёмная полоса
+ * со СВЕТЛОЙ надписью (шаблон TITLE_TEMPERATURE, 82x10). Без титула окно
+ * не считается TTS-100, даже если кромки таблиц похожи на статус-боксы
+ * (чужое ПО — Saunders W-5250S в режиме измерения даёт именно такие
+ * кромки). Если титул найден, а ПАНЕЛЕЙ камер на экране нет (перекрыты
+ * диалогом/свёрнуты), обе камеры синтезируются с состоянием «Стоим
+ * (камеры не видны)» (STATE_NOT_VISIBLE; на сервер уходит Status=STOP).
+ *
  * Дополнительно распознаётся ТЕКУЩАЯ ТЕМПЕРАТУРА камеры — крупные цифры
  * в блоке «Temperature:» слева над статус-боксом (высота ~23 px,
  * «79.98»); нераспознанные цифры дают '?' (значение остаётся NaN).
@@ -63,6 +71,10 @@ public class TTSScreenAnalyzer {
     public static final String STATE_ERROR = "ERROR";
     /** Сообщение не распознано. */
     public static final String STATE_UNKNOWN = "UNKNOWN";
+    /** Панели камер на экране НЕТ: окно найдено только по титулу
+     *  «Temperature Test» (панели перекрыты/свёрнуты) — обе камеры считаются
+     *  стоящими («Стоим (камеры не видны)»). */
+    public static final String STATE_NOT_VISIBLE = "NOT_VISIBLE";
 
     /** Результат анализа одной камеры. */
     public static class CameraInfo {
@@ -78,6 +90,9 @@ public class TTSScreenAnalyzer {
         public String tempText;
         /** Температура числом (Double.NaN — не распознана). */
         public double tempValue;
+        /** Панель камеры на экране НЕ видна: камера синтезирована по титулу
+         *  окна «Temperature Test» (состояние «Стоим (камеры не видны)»). */
+        public boolean notVisible;
 
         public CameraInfo() {
             tempValue = Double.NaN;
@@ -99,6 +114,9 @@ public class TTSScreenAnalyzer {
             if (STATE_ERROR.equals(state)) {
                 return "ОШИБКА";
             }
+            if (STATE_NOT_VISIBLE.equals(state)) {
+                return "Стоим (камеры не видны)";
+            }
             return "нет данных";
         }
     }
@@ -107,8 +125,13 @@ public class TTSScreenAnalyzer {
     public static class ScreenResult {
         /** Камеры в порядке сверху вниз (1..2, обычно ровно 2). */
         public List cameras = new ArrayList();
-        /** Окно TTS-100 найдено (найден хотя бы один статус-бокс). */
+        /** Окно TTS-100 найдено (найден хотя бы один статус-бокс ИЛИ окно
+         *  видно по титулу «Temperature Test» — панели камер не видны). */
         public boolean present;
+        /** Окно найдено ТОЛЬКО по титулу «Temperature Test» (панели камер
+         *  не видны): рамка надписи титула для аннотации (frameW=0 — окно
+         *  найдено обычным путём, по статус-боксам). */
+        public int frameX, frameY, frameW, frameH;
         /** Аннотированный PNG (null — аннотировать не удалось). */
         public byte[] annotatedPng;
         /** Размер снимка (0 — снимок не удался). */
@@ -255,6 +278,37 @@ public class TTSScreenAnalyzer {
 
     /** Порог маски: серый текст (140..180) на светлом фоне панелей (232). */
     private static final int DARK_THRESHOLD = 200;
+
+    // ------------------------------------------------------------------
+    //  Титул окна «Temperature Test - [Production Test]» — СВЕТЛАЯ надпись
+    //  «Temperature» на тёмно-синей полосе титула (на кадре станции полоса
+    //  0..25, надпись 82x10 при x 20..101, строки 8..17; высота букв
+    //  10 px). Шаблон снят с реального скриншота станции, '#' — светлый
+    //  пиксель надписи, '.' — тёмный фон титула. Используется как FALLBACK:
+    //  если ПАНЕЛИ камер на экране не видны, но окно видно по титулу — обе
+    //  камеры считаются стоящими (STATE_NOT_VISIBLE).
+    // ------------------------------------------------------------------
+    static final String[] TITLE_TEMPERATURE = {
+        "..########........................................................................",
+        ".....##..................................................##.......................",
+        ".....##..................................................##.......................",
+        ".....##....####..#####.###...#####...####...####..####..####..##..##..####..####..",
+        ".....##...###.##.##..##..##..##.###.##..##..##.......##..##...##..##..##...###.##.",
+        ".....##...##..##.##..##..##..##..##.##..##..##....#####..##...##..##..##...##..##.",
+        ".....##...######.##..##..##..##..##.######..##...##..##..##...##..##..##...######.",
+        ".....##...##.....##..##..##..##..##.##......##...##..##..##...##..##..##...##.....",
+        ".....##...##.###.##..##..##..##..##.###.##..##...##.###..##...##..##..##...###.##.",
+        ".....##.....###..##..##..##..#####....###...##....#####...##...#####..##....####..",
+    };
+    /** Тёмная полоса титула: минимум тёмных пикселей в строке. */
+    private static final int TITLE_BAND_MIN_DARK = 300;
+    /** Тёмная полоса титула: высота 10..40, верх не ниже 300 px от края. */
+    private static final int TITLE_BAND_MIN_H = 10, TITLE_BAND_MAX_H = 40;
+    private static final int TITLE_BAND_MAX_TOP = 300;
+    /** Допуск совпадения шаблона титула: 20% несовпадений (истинный кадр
+     *  даёт ~0%, чужие экраны — 26% и больше, проверено на кадрах
+     *  W2200/KH7700/W-5250S). */
+    private static final int TITLE_MISMATCH_DIV = 5;
     /** Статус-бокс: тёмная верхняя кромка начинается в полосе x 20..60. */
     private static final int BOX_X0_MIN = 20, BOX_X0_MAX = 60;
     /** Длина тёмной кромки статус-бокса (px). */
@@ -300,26 +354,56 @@ public class TTSScreenAnalyzer {
         res.height = img.getHeight();
         buildMasks(img);
 
-        int[][] tops = findMessageBoxes();
-        int count = Math.min(tops.length, MAX_CAMERAS);
-        if (tops.length > MAX_CAMERAS) {
-            // «камер» больше двух — ошибка определения, лишние отбрасываются
-            web.WebServer.STATUS.logThrottled("tts-extra-boxes", "WARN",
-                    "Найдено больше " + MAX_CAMERAS + " статус-боксов TTS-100 — лишние отброшены");
-        }
-        for (int i = 0; i < count; i++) {
-            CameraInfo ci = new CameraInfo();
-            ci.camera = i + 1;
-            ci.boxX = tops[i][0];
-            ci.boxY = tops[i][1];
-            ci.boxW = tops[i][2] - tops[i][0] + 1;
-            ci.boxH = tops[i][3] - tops[i][1] + 1;
-            ci.message = ocrLine(ci.boxX + 3, ci.boxY + MSG_DY0,
-                    ci.boxX + ci.boxW - 4, ci.boxY + MSG_DY1, SPACE_GAP);
-            ci.state = classify(ci.message);
-            readTemperature(res.width, res.height, ci);
-            res.cameras.add(ci);
+        // Окно TTS-100 определяется по ТИТУЛУ «Temperature Test» (тёмная
+        // полоса со светлой надписью). Без титула окно не считается TTS-100,
+        // даже если кромки таблиц похожи на статус-боксы (чужое ПО — например
+        // Saunders W-5250S в режиме измерения даёт именно такие кромки)
+        int[] fr = findTitleFrame();
+        if (fr != null) {
             res.present = true;
+            res.frameX = fr[0];
+            res.frameY = fr[1];
+            res.frameW = fr[2];
+            res.frameH = fr[3];
+        }
+
+        int[][] tops = findMessageBoxes();
+        if (res.present && tops.length > 0) {
+            int count = Math.min(tops.length, MAX_CAMERAS);
+            if (tops.length > MAX_CAMERAS) {
+                // «камер» больше двух — ошибка определения, лишние отбрасываются
+                web.WebServer.STATUS.logThrottled("tts-extra-boxes", "WARN",
+                        "Найдено больше " + MAX_CAMERAS + " статус-боксов TTS-100 — лишние отброшены");
+            }
+            for (int i = 0; i < count; i++) {
+                CameraInfo ci = new CameraInfo();
+                ci.camera = i + 1;
+                ci.boxX = tops[i][0];
+                ci.boxY = tops[i][1];
+                ci.boxW = tops[i][2] - tops[i][0] + 1;
+                ci.boxH = tops[i][3] - tops[i][1] + 1;
+                ci.message = ocrLine(ci.boxX + 3, ci.boxY + MSG_DY0,
+                        ci.boxX + ci.boxW - 4, ci.boxY + MSG_DY1, SPACE_GAP);
+                ci.state = classify(ci.message);
+                readTemperature(res.width, res.height, ci);
+                res.cameras.add(ci);
+            }
+        } else if (res.present) {
+            // Окно видно по титулу, но ПАНЕЛЕЙ камер на экране нет
+            // (перекрыты диалогом/свёрнуты): обе камеры считаются
+            // стоящими — «Стоим (камеры не видны)»
+            for (int i = 0; i < MAX_CAMERAS; i++) {
+                CameraInfo ci = new CameraInfo();
+                ci.camera = i + 1;
+                ci.notVisible = true;
+                ci.state = STATE_NOT_VISIBLE;
+                ci.message = "панель камеры не видна (окно Temperature Test)";
+                ci.boxX = fr[0];
+                ci.boxY = fr[1];
+                ci.boxW = fr[2];
+                ci.boxH = fr[3];
+                res.cameras.add(ci);
+            }
         }
 
         res.annotatedPng = annotate(img, res);
@@ -453,6 +537,86 @@ public class TTSScreenAnalyzer {
             }
         }
         return false;
+    }
+
+    /**
+     * Поиск титула окна «Temperature Test» — тёмная полоса (высота
+     * 10..40, верх не ниже 300 px от края экрана) со светлой надписью,
+     * совпадающей с шаблоном TITLE_TEMPERATURE (допуск 20% несовпадений:
+     * истинный кадр ~0%, чужие экраны — от 26%). Возвращает int[]{x, y, w,
+     * h} — прямоугольник надписи (для рамки аннотации), либо null.
+     */
+    static int[] findTitleFrame() {
+        int tw = TITLE_TEMPERATURE[0].length();
+        int th = TITLE_TEMPERATURE.length;
+        int scanTo = Math.min(maskH - 1, TITLE_BAND_MAX_TOP + TITLE_BAND_MAX_H);
+        int bandStart = -1;
+        for (int y = 0; y <= scanTo; y++) {
+            if (darkCount(y) >= TITLE_BAND_MIN_DARK) {
+                if (bandStart < 0) {
+                    bandStart = y; // верх тёмной полосы
+                }
+            } else if (bandStart >= 0) {
+                int[] r = matchTitleBand(bandStart, y - 1, tw, th);
+                if (r != null) {
+                    return r;
+                }
+                bandStart = -1;
+            }
+        }
+        if (bandStart >= 0) {
+            return matchTitleBand(bandStart, scanTo, tw, th);
+        }
+        return null;
+    }
+
+    /** Число тёмных пикселей в строке маски. */
+    private static int darkCount(int y) {
+        int cnt = 0;
+        for (int x = 0; x < maskW; x++) {
+            if (dark[y][x]) {
+                cnt++;
+            }
+        }
+        return cnt;
+    }
+
+    /** Шаблон «Temperature» в тёмной полосе by0..by1 (высота 10..40, верх
+     *  не ниже TITLE_BAND_MAX_TOP). null — совпадения нет. */
+    private static int[] matchTitleBand(int by0, int by1, int tw, int th) {
+        int bh = by1 - by0 + 1;
+        if (by0 > TITLE_BAND_MAX_TOP || bh < TITLE_BAND_MIN_H || bh > TITLE_BAND_MAX_H) {
+            return null;
+        }
+        int yLo = Math.max(0, by0 - 2);
+        int yHi = Math.min(maskH - th, by1 - th + 2);
+        for (int y0 = yLo; y0 <= yHi; y0++) {
+            for (int x0 = 0; x0 + tw <= maskW; x0++) {
+                if (matchTitleLight(x0, y0, tw, th)) {
+                    return new int[]{x0, y0, tw, th};
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Совпадение шаблона титула в точке: '#' — СВЕТЛЫЙ пиксель надписи,
+     *  '.' — тёмный фон титула; допуск tw*th/5 (20%) несовпадений. */
+    private static boolean matchTitleLight(int x0, int y0, int tw, int th) {
+        int mism = 0;
+        int cap = tw * th / TITLE_MISMATCH_DIV;
+        for (int y = 0; y < th; y++) {
+            String row = TITLE_TEMPERATURE[y];
+            for (int x = 0; x < tw; x++) {
+                if (dark[y0 + y][x0 + x] == (row.charAt(x) == '#')) {
+                    mism++;
+                    if (mism > cap) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -698,7 +862,8 @@ public class TTSScreenAnalyzer {
     //  Аннотирование скриншота
     // ------------------------------------------------------------------
 
-    /** Цвет состояния: работа — зелёный, ожидание — синий, ошибка — красный. */
+    /** Цвет состояния: работа — зелёный, ожидание — синий, ошибка —
+     *  красный, камеры не видны — серый. */
     static int stateColor(String state) {
         if (STATE_ERROR.equals(state)) {
             return 0xCC0000;
@@ -709,10 +874,13 @@ public class TTSScreenAnalyzer {
         if (STATE_IDLE.equals(state)) {
             return 0x0033CC;
         }
+        if (STATE_NOT_VISIBLE.equals(state)) {
+            return 0x666666;
+        }
         return 0x808080;
     }
 
-    /** Состояние коротко для подписи: Работаем/Ожидание/ОШИБКА/нет данных. */
+    /** Состояние коротко для подписи: Работаем/Ожидание/ОШИБКА/Стоим/нет данных. */
     static String stateShort(String state) {
         if (STATE_ERROR.equals(state)) {
             return "ОШИБКА";
@@ -722,6 +890,9 @@ public class TTSScreenAnalyzer {
         }
         if (STATE_IDLE.equals(state)) {
             return "Ожидание";
+        }
+        if (STATE_NOT_VISIBLE.equals(state)) {
+            return "Стоим (не видны)";
         }
         return "нет данных";
     }
@@ -742,9 +913,32 @@ public class TTSScreenAnalyzer {
                         RenderingHints.VALUE_ANTIALIAS_ON);
             } catch (Throwable ignore) {
             }
-            int run = 0, idle = 0, err = 0, unknown = 0;
+            int run = 0, idle = 0, err = 0, unknown = 0, notVisible = 0;
             for (int i = 0; i < res.cameras.size(); i++) {
                 CameraInfo ci = (CameraInfo) res.cameras.get(i);
+                if (ci.notVisible) {
+                    // панелей камер нет: ОДНА рамка титула окна на все камеры
+                    if (notVisible == 0 && res.frameW > 0) {
+                        int color = stateColor(STATE_NOT_VISIBLE);
+                        g.setColor(new java.awt.Color(color));
+                        g.setStroke(new java.awt.BasicStroke(3f));
+                        g.drawRect(res.frameX - 6, res.frameY - 6,
+                                res.frameW + 12, res.frameH + 12);
+                        String label = "TTS-100: окно Temperature Test видно, "
+                                + "панели камер — НЕТ (обе стоят)";
+                        g.setFont(new java.awt.Font("Arial", java.awt.Font.BOLD, 15));
+                        int tw = g.getFontMetrics().stringWidth(label) + 8;
+                        int ly = res.frameY + res.frameH + 22;
+                        g.setColor(new java.awt.Color(0, 0, 0, 200));
+                        g.fillRect(Math.max(2, res.frameX - 2), ly - 16, tw, 22);
+                        g.setColor(new java.awt.Color(color));
+                        g.fillRect(Math.max(2, res.frameX - 2), ly - 16, 3, 22);
+                        g.setColor(java.awt.Color.WHITE);
+                        g.drawString(label, Math.max(6, res.frameX + 6), ly);
+                    }
+                    notVisible++;
+                    continue;
+                }
                 int color = stateColor(ci.state);
                 g.setColor(new java.awt.Color(color));
                 g.setStroke(new java.awt.BasicStroke(3f));
@@ -805,6 +999,9 @@ public class TTSScreenAnalyzer {
                 }
                 if (unknown > 0) {
                     sb.append(", нет данных: ").append(unknown);
+                }
+                if (notVisible > 0) {
+                    sb.append(", стоят — камеры не видны: ").append(notVisible);
                 }
                 g.setFont(new java.awt.Font("Arial", java.awt.Font.BOLD, 18));
                 String s = sb.toString();

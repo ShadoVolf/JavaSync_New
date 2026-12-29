@@ -261,12 +261,12 @@ public class WebHandlers {
         StringBuffer cams = new StringBuffer();
         cams.append("<table class=\"table\">"
                 + "<thead><tr><th>Камера</th><th>Состояние</th><th>Температура камеры</th>"
-                + "<th>Файл данных</th><th>Время</th></tr></thead><tbody>");
+                + "<th>Файл данных</th><th>Сообщение</th><th>Время</th></tr></thead><tbody>");
         if (state.length() == 0) {
             String why = cycleMs > 0
                     ? "Окно KH7700 на экране не найдено (ПО камеры не запущено?) — см. журнал"
                     : "Данных ещё нет: цикл скриншотов KH7700 не выполнялся — см. журнал";
-            cams.append("<tr><td colspan=\"5\" class=\"empty\">" + WebServer.esc(why) + "</td></tr>");
+            cams.append("<tr><td colspan=\"6\" class=\"empty\">" + WebServer.esc(why) + "</td></tr>");
         } else {
             boolean run = "ACTIVE".equals(state);
             String badge = run
@@ -274,10 +274,15 @@ public class WebHandlers {
                     : "<span class=\"badge badge-info\">Ожидание (PASSIVE)</span>";
             String temp = javasync2.KH7700ShotSync.lastTempText();
             String file = javasync2.KH7700ShotSync.lastDataFile();
+            String message = javasync2.KH7700ShotSync.lastMessage();
+            if (!run && message.length() > 0) {
+                badge = "<span class=\"badge badge-warn\">Замер завершён</span>";
+            }
             cams.append("<tr><td class=\"nowrap\">Камера 1 (одна на установку)</td>")
                     .append("<td>" + badge + "</td>")
                     .append("<td class=\"nowrap\">" + WebServer.esc(temp.length() > 0 ? temp : "—") + "</td>")
                     .append("<td class=\"nowrap\">" + WebServer.esc(file.length() > 0 ? file : "—") + "</td>")
+                    .append("<td>" + WebServer.esc(message.length() > 0 ? message : "—") + "</td>")
                     .append("<td class=\"nowrap\">" + WebServer.esc(javasync2.KH7700ShotSync.lastCycleTime()) + "</td></tr>");
         }
         cams.append("</tbody></table>");
@@ -363,6 +368,8 @@ public class WebHandlers {
                     badge = "<span class=\"badge badge-ok\">Работаем (RUN)</span>";
                 } else if ("IDLE".equals(state)) {
                     badge = "<span class=\"badge badge-info\">Тест завершён (Idle)</span>";
+                } else if ("NOT_VISIBLE".equals(state)) {
+                    badge = "<span class=\"badge badge-warn\">Стоим (камеры не видны)</span>";
                 } else {
                     badge = "<span class=\"badge\">нет данных</span>";
                 }
