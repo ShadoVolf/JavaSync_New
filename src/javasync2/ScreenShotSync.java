@@ -37,7 +37,8 @@ import java.util.Timer;
  *      UploadScreenShot): сервер показывает их в модуле состояния
  *      установки и её дашборде.
  *   5. Контроль выхода на температуру (только для работающих камер W2200):
- *      если |Set - Actual| > dt (опция) дольше deltaTime (опция, мин) —
+ *      если |Set - Actual| > dt (опция W2200TempDT, в ГРАДУСАХ) дольше
+ *      deltaTime (опция, мин) —
  *      WARNING «Проблема с установкой температуры в камере»; если
  *      дольше ErrorTime (опция, мин) — ERROR «Камера не выходит на
  *      заданную температуру». Сообщения уходят через ErrorLog_Servlet
@@ -141,10 +142,15 @@ public class ScreenShotSync extends Sync {
         if (options == null) {
             return; // опций нет — интервалы контроля неизвестны, выходим
         }
-        int dtTenth = optInt(options, "W2200TempDT", 30);        // dt в десятых градуса, по умолчанию 3.0 °C
+        // Допуск |Set-Actual| — опция W2200TempDT в ГРАДУСАХ ЦЕЛЬСИЯ
+        // («1», «2», «1.5», «1,5»; по умолчанию 3.0 °C). Раньше значение
+        // ошибочно делилось на 10 («десятые градуса»): при заданных в
+        // настройках 1-2 °C фактически сравнение шло с 0.1-0.2 °C, и
+        // warning/error «камера не выходит на температуру» срабатывали при
+        // ничтожном расхождении (замечание оператора, декабрь 2026).
+        double dt = tempTolerance(options);
         int deltaMin = optInt(options, "W2200WarnTimeMin", 10);  // deltaTime, мин
         int errMin = optInt(options, "W2200ErrorTimeMin", 30);   // ErrorTime, мин
-        double dt = dtTenth / 10.0;
 
         // 1) снимок экрана — один на цикл, общий для W2200 и KH7700
         java.awt.image.BufferedImage screen = W2200ScreenAnalyzer.captureScreen();
@@ -491,6 +497,53 @@ public class ScreenShotSync extends Sync {
     private static int optInt(HashMap options, String key, int def) {
         try {
             return Integer.parseInt(String.valueOf(options.get(key)).trim());
+        } catch (Exception ex) {
+            return def;
+        }
+    }
+
+    /**
+     * Допуск температуры |Set-Actual| из опции W2200TempDT — В ГРАДУСАХ
+     * ЦЕЛЬСИЯ («1», «2», «1.5», «1,5»; по умолчанию 3.0 °C, как раньше
+     * физически означал дефолт «30 десятых»).
+     *
+     * Раньше значение трактовалось как ДЕСЯТЫЕ градуса и делилось на 10
+     * (int dtTenth = optInt(...); dt = dtTenth / 10.0): при заданных в
+     * настройках 1-2 °C фактически сравнение шло с 0.1-0.2 °C —
+     * предупреждение «камера не выходит на температуру» прилетало при
+     * ничтожном расхождении (замечание оператора, декабрь 2026). Теперь
+     * число читается как есть — в градусах.
+     *
+     * Значение ≥ 10 °C физически нереально для термокамеры W2200 — это
+     * почти наверняка старая запись в десятых (30 = 3.0 °C): в журнал
+     * уходит предупреждение переписать опцию в градусах; сравнение при
+     * этом ведётся с фактическим (большим) значением, чтобы поведение
+     * было предсказуемым и видимым в сообщении (там печатается dt).
+     */
+    static double tempTolerance(HashMap options) {
+        double dt = optDouble(options, "W2200TempDT", 3.0);
+        if (dt >= 10.0) {
+            web.WebServer.STATUS.logThrottled("tempdt-legacy", "WARN",
+                    "Опция W2200TempDT = " + dt + " °C: подозрительно большой допуск "
+                    + "(физически камеры держат 1-2 °C). Если это старая запись в десятых "
+                    + "градуса (например 30 = 3.0 °C) — перепишите значение в ГРАДУСАХ "
+                    + "(W2200TempDT = 3). Сравнение сейчас ведётся с " + dt + " °C");
+        }
+        return dt;
+    }
+
+    /**
+     * Вещественная опция с значением по умолчанию: целое («2»), дробное с
+     * точкой («1.5») и с запятой («1,5», русский ввод) — одно и то же;
+     * отсутствующий ключ, пустое значение или мусор — значение по умолчанию.
+     */
+    private static double optDouble(HashMap options, String key, double def) {
+        try {
+            String v = String.valueOf(options.get(key)).trim();
+            if (v.length() == 0 || "null".equals(v)) {
+                return def;
+            }
+            return Double.parseDouble(v.replace(',', '.'));
         } catch (Exception ex) {
             return def;
         }
