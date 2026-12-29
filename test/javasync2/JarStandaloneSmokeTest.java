@@ -146,8 +146,23 @@ public class JarStandaloneSmokeTest {
             System.out.println(lines[i]);
         }
         System.out.println();
-        String reg = new String(java.nio.file.Files.readAllBytes(
-                new java.io.File(workDir + "/RegSettings.json").toPath()), "UTF-8");
+        // чтение RegSettings.json ПОТОКОМ (FileInputStream): тест заявлен
+        // Java 1.6 совместимым, а java.nio.file.Files.readAllBytes и
+        // File.toPath() — API Java 7 (на стенде с библиотеками 1.6
+        // компиляция падала «не находится библиотека»)
+        ByteArrayOutputStream regBuf = new ByteArrayOutputStream();
+        java.io.FileInputStream regIn = new java.io.FileInputStream(
+                new java.io.File(workDir + "/RegSettings.json"));
+        try {
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = regIn.read(b)) > 0) {
+                regBuf.write(b, 0, n);
+            }
+        } finally {
+            regIn.close();
+        }
+        String reg = new String(regBuf.toByteArray(), "UTF-8");
         boolean ok = registered && !noClassDef && reg.contains("\"900\"");
         System.out.println("registered=" + registered + " noClassDef=" + noClassDef
                 + " regSettingsHas900=" + reg.contains("\"900\""));
