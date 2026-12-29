@@ -20,6 +20,7 @@ public class OptionsSync {
    private static LinkedHashMap ConfigData;
    private static boolean Active;
    private static String ID_Status;
+   private static HashMap LocalAppServer;
    
    /**
     * Возвращает значение активного сервера
@@ -78,6 +79,45 @@ public class OptionsSync {
    public static String getStatusID(){
        return ID_Status;
    }
-    
+   /**
+ * Ищет в AplicationList локальный сервер с ID == 1.
+ * Возвращает HashMap или null, если не найден.
+ */
+public static HashMap getLocalServerFromList() {
+    if (AplicationList == null) {
+        return null;
+    }
+
+    for (Object item : AplicationList) {
+        if (!(item instanceof HashMap)) {
+            continue;
+        }
+
+        HashMap server = (HashMap) item;
+        Object id = server.get("ID");
+
+        // Сравнение через String.valueOf, чтобы работать и с Integer 1, и со String "1"
+        if (id != null && "1".equals(String.valueOf(id))) {
+            return server;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Обновляет LocalAppServer из AplicationList.
+ */
+public static void updateLocalServer() {
+    LocalAppServer = getLocalServerFromList();
+} 
+/**
+    * Возвращает значение активного сервера
+    * @return 
+    */
+   public static HashMap getLocalServer(){
+       updateLocalServer();
+       return LocalAppServer;
+   }
     
 }

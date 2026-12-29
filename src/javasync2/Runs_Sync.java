@@ -21,30 +21,62 @@ import java.util.Vector;
 public class Runs_Sync extends TimerTask{
 private  HashMap OptionsPro;
 private final  String ID;
-private final  String server;
-private final  int port;
+private  String server;
+private  int port;
     Runs_Sync (String ID,String Server,int ServerPort){
         this.ID=ID;
-        utyl u = new utyl();   
+        this.server=Server;
+        this.port=ServerPort;
+        //ленивая инициализация: конструктор задачи таймера не ходит в сеть
+        //(new utyl() + LoadOptions задерживали SyncController.start() и
+        //мешали мгновенному старту). Опции и сервер загружаются в теле
+        //цикла: LoadOptions читает кэш ClassConstants без сетевых вызовов
         HashMap s=OptionsSync.getServer();
-        server=s.get("IP").toString();
-        port=Integer.valueOf(s.get("Port").toString());
-       OptionsPro=u.LoadOptions(ID);
+        if (s!=null && s.get("IP")!=null){
+            try {
+                server=s.get("IP").toString();
+                port=Integer.parseInt(s.get("Port").toString());
+            } catch (Exception ignore) {
+                //останутся переданные значения
+            }
+        }
     }
     @Override
-    public void run() {   
-        testRunFiles();
+    public void run() {
+        try {
+            testRunFiles();
+        } catch (Throwable t) {
+            //java.util.Timer умирает навсегда, если задача бросила
+            //необработанное исключение — гасим всё, блокировку освобождаем
+            ClassConstants.setStatus(true);
+            System.err.println("[Runs_Sync] cycle crashed: " + t);
+            web.WebServer.STATUS.log("ERROR", "Цикл Run-файлов аварийно завершён: " + t,
+                    "Run-files cycle crashed: " + t);
+        }
     }
 
     private void testRunFiles(){
       ClassConstants.set_Runs_Sync();
-             if (ClassConstants.getStatus()){
-                    ClassConstants.setStatus(false);
+             long lockId = ClassConstants.nextLockOwner();
+             if (ClassConstants.RUNS_LOCK.tryLock(lockId)){
+                    try {
                     utyl u = new utyl();
+                    //актуальные server/port под этот цикл: если utyl при
+                    //старте сменил сервер (отказ прежнего), все отправки
+                    //Run-файлов пойдут на новый, а не на запомненный ранее
+                    HashMap s=OptionsSync.getServer();
+                    if (s!=null && s.get("IP")!=null){
+                        try {
+                            server=s.get("IP").toString();
+                            port=Integer.parseInt(s.get("Port").toString());
+                        } catch (Exception ignore) {
+                        }
+                    }
                     OptionsPro=u.LoadOptions(ID);
                     String MType=u.getMachineType(ID);
                     String Serial= OptionsSync.getConfig().get("serial#").toString();
                     String M_ID=u.getMachineID(ID);
+                    int sentCount=0;
                         if (MType!=null & M_ID!=null){
                                 if (!MType.equals("8")){
                                     Vector files = new Vector();
@@ -80,7 +112,10 @@ private final  int port;
                                                                   if (!send_B){
                                                                        String mes="Не удачная отправка Run file установка № "+Serial+" файл "+file;
                                                                         u.SendError(mes);  
-                                                                    }
+                                                                  }
+                                                                  else {
+                                                                      sentCount++;
+                                                                  }
                             
                                                             } 
                                                             catch (IOException ex) {
@@ -99,10 +134,22 @@ private final  int port;
                                     else {
          
                                     }
-                                     ClassConstants.setStatus(true); 
+                                        if (sentCount>0){
+                                            u.SendLOG("Цикл синхронизации Run файлов завершен ID "+ID+" отправлено файлов "+sentCount);
+                                        }
+                                     ClassConstants.setStatus(true);
                                 }
+                                finally {
+                                     //лок освобождается при любом исходе (finally
+                                     //выполняется и при прокидывании исключения);
+                                     //у Run-файлов свой лок — они не мешают файловому
+                                     ClassConstants.RUNS_LOCK.unlock(lockId);
+                                }
+                                 }
                                  else {
-                                     //runTimer(10000);
+                                     web.WebServer.STATUS.log("INFO", "Цикл Run-файлов пропущен: "
+                                             + ClassConstants.RUNS_LOCK.describe(),
+                                             "Run-files cycle skipped: " + ClassConstants.RUNS_LOCK.describeEn());
                                          }
        
      // System.out.println("Run Finish"); 

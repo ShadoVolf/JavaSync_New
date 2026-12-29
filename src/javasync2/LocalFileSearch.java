@@ -20,27 +20,31 @@ import org.apache.commons.codec.digest.DigestUtils;
  */
 public class LocalFileSearch {
  public String RootPath="";
+ /** Имена файлов, пропущенных в последнем findall: не открылись для чтения
+  *  (заблокированы установкой — например, .mdb открыт на запись). */
+ public Vector LockedFiles = new Vector();
      public  Vector findall(String path,String Mask,String ID)
             throws Exception {
          Vector result= new Vector();
+        LockedFiles.clear();
         if(path == null || Mask == null) {
-          
+
             throw new Exception("Error not enought parameters");
         }
-        
+
         File topDirectory = new File(path);
         if(!topDirectory.exists()) {
-            
+
             throw new Exception("Error path not found");
         }
           String[] list = topDirectory.list(new FileNameFilter(Mask) {});
-    
+
         for (String list1 : list) {
-           
+
            boolean isw=isFileWrite(list1,path);
            if (isw){
-           HashMap op=GetMD5String(path+"\\"+list1);
-           
+           HashMap op=GetMD5String(utyl.joinPath(path,list1));
+
            HashMap temp = new HashMap();
            temp.put("File", list1);
            temp.put("MD5", op.get("MD5").toString());
@@ -50,13 +54,18 @@ public class LocalFileSearch {
            Date crd = new Date();
            temp.put("Date", crd.toString());
            temp.put("Path", path);
-           
+
            result.addElement(temp);
            }
-        } 
-          
+           else {
+               //Файл есть, но не открылся (занят установкой) — фиксируем,
+               //чтобы цикл мог объяснить, почему файл не синхронизируется
+               LockedFiles.addElement(list1);
+           }
+        }
+
             return result;
-    } 
+    }
     private String getRPath(String Path,String Root){
         String result = "";
          String[] subPath=Path.split("\\\\");
@@ -115,21 +124,22 @@ public class LocalFileSearch {
 
  
  public  boolean isFileWrite(String fileName,String Path){
-     File f= new File(Path+"\\"+fileName);
+     String fullPath = utyl.joinPath(Path, fileName);
+     File f= new File(fullPath);
       boolean fb = false;
         try {
-            FileInputStream fi = new 
-                     FileInputStream(Path+"\\"+fileName);
+            FileInputStream fi = new
+                     FileInputStream(fullPath);
                      fb=true;
                      fi.close();
                      fi=null;
                      System.gc();
-            
+
         } catch (Exception ex) {
                fb=false;
-            
+
         }
-      
+
         return fb;
  } 
 

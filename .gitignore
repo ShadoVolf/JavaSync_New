@@ -1,0 +1,17 @@
+*.class
+*.class
+*.class
+*.jar
+*.jar
+*.json
+*.class
+build/classes/javasync2/utyl.class
+build/classes/javasync2/JavaSync2.class
+*.class
+*.java
+/build
+/build
+
+# исходники web-модуля и самопроверки не должны молча выпадать из коммита (ловушка *.java)
+!src/**/*.java
+!test/**/*.java

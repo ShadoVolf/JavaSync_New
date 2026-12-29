@@ -55,7 +55,7 @@ public class CSV {
             fileWriter.flush();
             fileWriter.close();
         } catch (IOException e) {
-            System.out.println("Ошибка при записи в файл: " + e.getMessage());
+            System.out.println("Error writing file: " + e.getMessage());
         }
     }
 /**

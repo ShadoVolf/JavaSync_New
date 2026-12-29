@@ -16,14 +16,8 @@
             <definitions>.\lib\nblibraries.properties</definitions>
         </libraries>
         <references xmlns="http://www.netbeans.org/ns/ant-project-references/1">
-            <reference>
-                <foreign-project>ConnectUtils</foreign-project>
-                <artifact-type>jar</artifact-type>
-                <script>build.xml</script>
-                <target>jar</target>
-                <clean-target>clean</clean-target>
-                <id>jar</id>
-            </reference>
+            <!-- ConnectUtils исключён: используемые классы встроены в src/
+                 (Servers.Apps.*, Options.*), внешний jar не требуется. -->
             <reference>
                 <foreign-project>DiskUtils</foreign-project>
                 <artifact-type>jar</artifact-type>
