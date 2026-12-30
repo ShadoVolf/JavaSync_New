@@ -32,6 +32,12 @@ import java.util.Timer;
  *      старт/стоп по строке статуса окна («Ready» — стоит,
  *      «Measuring…»/«Plating…»/другое — работа; другие параметры
  *      не снимаются); отправку ведёт W5250ShotSync (Device=W5250).
+ *      Если и W-5250S нет — окно KH2200 (Kolinker KH2000/KH2200 Ion
+ *      Etching System — установка ионного травления; признак —
+ *      бордовая шапка окна): KH2200ScreenAnalyzer определяет старт/стоп
+ *      по зелёным полосам прогресса шагов процесса (установка ОДИН
+ *      процесс — камера всегда одна); отправку ведёт KH2200ShotSync
+ *      (Device=KH2200).
  *   3. Скриншот аннотируется (рамки + подписи статуса и температур).
  *   4. Состояние камер и скриншот отправляются на сервер (сервлет
  *      UploadScreenShot): сервер показывает их в модуле состояния
@@ -216,11 +222,21 @@ public class ScreenShotSync extends Sync {
                 W5250ShotSync.process(w5250, ID, server, port, serialNo());
                 return;
             }
-            // окон нет ни у W2200, ни у KH7700, ни у TTS-100, ни у W-5250S
-            // (ПО камеры не запущено) — это тоже полезное состояние,
-            // отправляем «нет данных»
+            // …или KH2200 (Kolinker KH2000/KH2200 Ion Etching System —
+            // установка ионного травления; окно распознаётся по бордовой
+            // шапке). У установки ОДИН процесс (камера всегда одна);
+            // снимается ТОЛЬКО старт/стоп: работа — есть зелёные полосы
+            // прогресса шагов процесса, стоит — их нет
+            KH2200ScreenAnalyzer.ScreenResult kh2200 = KH2200ScreenAnalyzer.analyze(screen);
+            if (kh2200.present) {
+                KH2200ShotSync.process(kh2200, ID, server, port, serialNo());
+                return;
+            }
+            // окон нет ни у W2200, ни у KH7700, ни у TTS-100, ни у W-5250S,
+            // ни у KH2200 (ПО камеры не запущено) — это тоже полезное
+            // состояние, отправляем «нет данных»
             web.WebServer.STATUS.logThrottled("shot-nowindows", "INFO",
-                    "Окна W2200/KH7700/TTS-100/W-5250S на экране не найдены (ПО камеры не запущено?)");
+                    "Окна W2200/KH7700/TTS-100/W-5250S/KH2200 на экране не найдены (ПО камеры не запущено?)");
         }
         long now = System.currentTimeMillis();
         SimpleDateFormat fmt = new SimpleDateFormat("dd.MM.yy HH:mm:ss");

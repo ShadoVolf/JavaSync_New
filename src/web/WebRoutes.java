@@ -315,6 +315,23 @@ public class WebRoutes {
                 }
                 t.getResponseHeaders().set("Cache-Control", "no-store");
                 out(t, 200, "image/png", shot);
+            } else if (path.equals("/kh2200")) {
+                //Страница «Состояние KH2200» (локальные данные последнего
+                //цикла KH2200ShotSync — старт/стоп установки Kolinker
+                //KH2000/KH2200 Ion Etching System по зелёным полосам
+                //прогресса шагов процесса); сессия уже проверена выше
+                html(t, WebHandlers.kh2200Page(user));
+            } else if (path.equals("/kh2200/shot.png")) {
+                //Последний аннотированный скриншот KH2200 (PNG из данных
+                //последнего цикла KH2200ShotSync); сессия уже проверена выше
+                byte[] shot = javasync2.KH2200ShotSync.lastShot();
+                if (shot == null || shot.length == 0) {
+                    out(t, 404, "text/plain; charset=utf-8",
+                            "Скриншот ещё не снят: цикл ScreenShotSync не выполнялся".getBytes("UTF-8"));
+                    return;
+                }
+                t.getResponseHeaders().set("Cache-Control", "no-store");
+                out(t, 200, "image/png", shot);
             } else if (path.equals("/static/style.css")) {
                 css(t, CSS.STYLE);
             } else {

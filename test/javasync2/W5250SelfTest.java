@@ -102,6 +102,7 @@ public class W5250SelfTest {
             "test/data/KH7700_ACTIVE.png",
             "test/data/KH7700_PASSIVE.png",
             "test/data/TTS100-active_1.JPG",
+            "test/data/KH2200-measure.png",
         };
         for (int i = 0; i < foreign.length; i++) {
             File f = new File(foreign[i]);
@@ -114,6 +115,21 @@ public class W5250SelfTest {
             System.out.println("[NEG] " + f.getName() + ": present=" + rf.present);
             ok &= !rf.present;
         }
+
+        // 6) КАМЕРА ВСЕГДА ОДНА (просьба оператора, декабрь 2026: «для
+        //    W5250 проверь что камера всегда 1, второй там быть не
+        //    может»): строка камеры в статусе на сервер — РОВНО одна,
+        //    Camera=1, и для стопа, и для работы
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd.MM.yy HH:mm:ss");
+        java.util.ArrayList chStop = W5250ShotSync.statusChambers(r1, fmt, 0L);
+        java.util.ArrayList chRun = W5250ShotSync.statusChambers(r2, fmt, 0L);
+        boolean singleStop = chStop.size() == 1
+                && "1".equals(String.valueOf(((java.util.HashMap) chStop.get(0)).get("Camera")));
+        boolean singleRun = chRun.size() == 1
+                && "1".equals(String.valueOf(((java.util.HashMap) chRun.get(0)).get("Camera")));
+        System.out.println("[CAM] строк камер (стоп/работа): " + chStop.size()
+                + "/" + chRun.size() + ", Camera=1: " + singleStop + "/" + singleRun);
+        ok &= singleStop && singleRun;
 
         if (ok) {
             File out = new File(outDir, "W5250S_STOP_annotated.png");

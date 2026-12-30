@@ -114,21 +114,7 @@ public class W5250ShotSync {
 
         // 1) статус установки на сервер (каждый цикл; строка камеры одна —
         //    у установки W-5250S один процесс; снимается только старт/стоп)
-        HashMap row = new HashMap();
-        row.put("Camera", "1");
-        row.put("Status", res.running ? "RUN" : "STOP");
-        row.put("Set", "");
-        row.put("Actual", "");
-        row.put("SetTemp", "");
-        row.put("ActualTemp", "");
-        row.put("State", state);
-        row.put("Mode", mode);
-        row.put("Message", message);
-        row.put("Alarm", "OK");
-        row.put("DateTime", fmt.format(new Date(now)));
-
-        ArrayList chambers = new ArrayList();
-        chambers.add(row);
+        ArrayList chambers = statusChambers(res, fmt, now);
 
         HashMap status = new HashMap();
         status.put("ID", id);
@@ -186,6 +172,34 @@ public class W5250ShotSync {
             sb.append(" — ").append(message);
         }
         web.WebServer.STATUS.logVerbose("INFO", sb.toString());
+    }
+
+    /**
+     * Строка камеры для статуса на сервер: у W-5250S ОДИН процесс —
+     * список ВСЕГДА из ровно одной строки Camera=1 (второй камеры у
+     * установки не бывает). Выделено в отдельный метод для самопроверки
+     * W5250SelfTest.
+     */
+    static ArrayList statusChambers(W5250ScreenAnalyzer.ScreenResult res,
+                                     SimpleDateFormat fmt, long now) {
+        String state = res.state == null ? W5250ScreenAnalyzer.STATE_UNKNOWN : res.state;
+        String mode = res.mode == null ? "" : res.mode;
+        String message = res.statusText == null ? "" : res.statusText;
+        HashMap row = new HashMap();
+        row.put("Camera", "1");
+        row.put("Status", res.running ? "RUN" : "STOP");
+        row.put("Set", "");
+        row.put("Actual", "");
+        row.put("SetTemp", "");
+        row.put("ActualTemp", "");
+        row.put("State", state);
+        row.put("Mode", mode);
+        row.put("Message", message);
+        row.put("Alarm", "OK");
+        row.put("DateTime", fmt.format(new Date(now)));
+        ArrayList chambers = new ArrayList();
+        chambers.add(row);
+        return chambers;
     }
 
     /**

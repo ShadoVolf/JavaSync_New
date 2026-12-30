@@ -38,6 +38,7 @@ public class WebHandlers {
                 + "<a href=\"/kh7700\"" + ("kh7700".equals(page) ? " class=\"active\"" : "") + ">KH7700</a>"
                 + "<a href=\"/tts100\"" + ("tts100".equals(page) ? " class=\"active\"" : "") + ">TTS-100</a>"
                 + "<a href=\"/w5250\"" + ("w5250".equals(page) ? " class=\"active\"" : "") + ">W-5250S</a>"
+                + "<a href=\"/kh2200\"" + ("kh2200".equals(page) ? " class=\"active\"" : "") + ">KH2200</a>"
                 + "<a href=\"/server\"" + ("server".equals(page) ? " class=\"active\"" : "") + ">Сервер</a>"
                 + "<a href=\"/files\"" + ("files".equals(page) ? " class=\"active\"" : "") + ">Файлы</a>"
                 + "<a href=\"/setupfiles\"" + ("setupfiles".equals(page) ? " class=\"active\"" : "") + ">Файлы набора</a>"
@@ -103,6 +104,7 @@ public class WebHandlers {
                 + kh7700Card()
                 + tts100Card()
                 + w5250Card()
+                + kh2200Card()
                 + card(dirs.get("queue") == null ? "—" : String.valueOf(dirs.get("queue")), "Файлов в очереди")
                 + card(String.valueOf(m.get("total_sent")), "Отправлено всего")
                 + card(String.valueOf(m.get("total_errors")), "Ошибок всего")
@@ -240,6 +242,16 @@ public class WebHandlers {
         }
         String stateRu = javasync2.W5250ShotSync.lastStateRu();
         return card(stateRu, "Установка W-5250S");
+    }
+
+    /** Карточка «Установка KH2200» для страницы «Обзор» (пустая, если данных нет). */
+    static String kh2200Card() {
+        String state = javasync2.KH2200ShotSync.lastState();
+        if (state.length() == 0) {
+            return "";
+        }
+        String stateRu = javasync2.KH2200ShotSync.lastStateRu();
+        return card(stateRu, "Установка KH2200");
     }
 
     // ------------------------------------------------------------- /kh7700
@@ -521,6 +533,86 @@ public class WebHandlers {
                 + "setTimeout(function(){window.location.reload(true);},30000);\n"
                 + "</script>";
         return page("Состояние W-5250S", "w5250", username, body, script);
+    }
+
+    // -------------------------------------------------------------- /kh2200
+
+    /**
+     * Страница «Состояние KH2200»: локальные данные последнего цикла
+     * KH2200ShotSync — старт/стоп установки Kolinker KH2000/KH2200 Ion
+     * Etching System (работа — есть зелёные полосы прогресса шагов
+     * процесса, стоит — их нет; у установки ОДИН процесс, другие
+     * параметры не снимаются) и последний аннотированный скриншот
+     * экрана установки. Источник — static-поля javasync2.KH2200ShotSync.
+     */
+    static String kh2200Page(String username) {
+        String state = javasync2.KH2200ShotSync.lastState();
+        byte[] shot = javasync2.KH2200ShotSync.lastShot();
+        long cycleMs = javasync2.KH2200ShotSync.lastCycleMs();
+
+        // ---- таблица состояния ----
+        StringBuffer cams = new StringBuffer();
+        cams.append("<table class=\"table\">"
+                + "<thead><tr><th>Установка</th><th>Состояние</th><th>Время</th>"
+                + "</tr></thead><tbody>");
+        if (state.length() == 0) {
+            String why = cycleMs > 0
+                    ? "Окно KH2200 на экране не найдено (ПО установки не запущено?) — см. журнал"
+                    : "Данных ещё нет: цикл скриншотов KH2200 не выполнялся — см. журнал";
+            cams.append("<tr><td colspan=\"3\" class=\"empty\">" + WebServer.esc(why) + "</td></tr>");
+        } else {
+            String badge = javasync2.KH2200ScreenAnalyzer.STATE_RUN.equals(state)
+                    ? "<span class=\"badge badge-ok\">Работаем (RUN)</span>"
+                    : "<span class=\"badge badge-error\">Стоим (STOP)</span>";
+            cams.append("<tr><td class=\"nowrap\">KH2200 (одна на установку)</td>")
+                    .append("<td>" + badge + "</td>")
+                    .append("<td class=\"nowrap\">" + WebServer.esc(javasync2.KH2200ShotSync.lastCycleTime())
+                            + "</td></tr>");
+        }
+        cams.append("</tbody></table>");
+
+        // ---- последний скриншот ----
+        String shotHtml;
+        if (shot != null && shot.length > 0) {
+            shotHtml = "<a href=\"/kh2200/shot.png\" target=\"_blank\" title=\"Открыть в полном размере\">"
+                    + "<img src=\"/kh2200/shot.png\" alt=\"Скриншот KH2200\" class=\"shot-img\"></a>"
+                    + "<div class=\"muted\" style=\"margin-top:8px\">Снят: "
+                    + WebServer.esc(javasync2.KH2200ShotSync.lastCycleTime())
+                    + " · размер " + WebServer.fmtBytes(shot.length)
+                    + " · клик открывает полноразмерный PNG (аннотирован рамками шапки окна "
+                    + "и полосы прогресса)</div>";
+        } else {
+            shotHtml = "<div style=\"text-align:center;color:var(--muted);padding:24px 0\">"
+                    + "Скриншот ещё не снят — появится после первого цикла ScreenShotSync "
+                    + "(интервал — опция ScreenShotIntervalMin)</div>";
+        }
+
+        // ---- отправка на сервер ----
+        String infoRows = ""
+                + kv("Последний цикл анализа экрана", cycleMs > 0
+                        ? WebServer.fmtDateTime(cycleMs) : "—")
+                + kv("Отправка состояния на сервер",
+                        noteWithTime(javasync2.KH2200ShotSync.lastSendNote(),
+                                javasync2.KH2200ShotSync.lastStatusSentMs()))
+                + kv("Отправка скриншота на сервер",
+                        noteWithTime(javasync2.KH2200ShotSync.lastShotNote(),
+                                javasync2.KH2200ShotSync.lastShotSentMs()));
+
+        String body = ""
+                + "<div class=\"page-head\"><h1>Состояние установки KH2200</h1>"
+                + "<span class=\"muted\">данные клиента (последний цикл ScreenShotSync), обновление каждые 30 с</span></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Установка (распознавание экрана: "
+                + "работа — зелёные полосы прогресса шагов процесса, стоит — их нет)</div>"
+                + cams.toString() + "</div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Отправка на сервер</div>"
+                + "<table class=\"kv\">" + infoRows + "</table></div>\n"
+                + "<div class=\"panel\"><div class=\"panel-head\">Последний скриншот экрана установки</div>"
+                + shotHtml + "</div>";
+
+        String script = "<script>\n"
+                + "setTimeout(function(){window.location.reload(true);},30000);\n"
+                + "</script>";
+        return page("Состояние KH2200", "kh2200", username, body, script);
     }
 
     // ------------------------------------------------------------- /w2200

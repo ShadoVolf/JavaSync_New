@@ -56,6 +56,7 @@ java -cp "$CP" javasync2.W2200OcrSelfTest        # 13 кадров W2200
 java -cp "$CP" javasync2.KH7700OcrSelfTest       # ACTIVE/PASSIVE/Process end
 java -cp "$CP" javasync2.TTSSelfTest             # камеры + титул + негативы
 java -cp "$CP" javasync2.W5250SelfTest           # Ready/Measuring/Plating + негативы
+java -cp "$CP" javasync2.KH2200SelfTest          # кадр работы + камера одна + негативы
 
 # --- троттлинг уведомлений ---
 java -cp "$CP" javasync2.TTSChatThrottleSelfTest

@@ -603,6 +603,48 @@ public class WebSmokeTest {
             check(false, "w5250 reflection data test: " + t);
         }
 
+        // 33d. Страница «Состояние KH2200» (локальные данные цикла
+        // KH2200ShotSync — старт/стоп установки Kolinker KH2000/KH2200
+        // Ion Etching System по зелёным полосам прогресса шагов процесса)
+        String kh2200 = get(base + "/kh2200", cookie);
+        check(kh2200.contains("Состояние установки KH2200"), "kh2200 page title");
+        check(kh2200.contains("Данных ещё нет"), "kh2200 empty state before first cycle");
+        check(kh2200.contains("Скриншот ещё не снят"), "kh2200 shot placeholder before first cycle");
+        check(kh2200.contains(">KH2200</a>"), "nav has kh2200 link");
+        check(dash.contains("href=\"/kh2200\""), "dashboard nav has kh2200 link");
+        int kh2200ShotCode = getCode(base + "/kh2200/shot.png", cookie);
+        check(kh2200ShotCode == 404, "kh2200 shot 404 before first cycle");
+        int kh2200Anon = getCode(base + "/kh2200", null);
+        check(kh2200Anon == 302, "kh2200 requires session");
+        // с данными последнего цикла (поля приватные, заполняются только
+        // реальным циклом — подставляем через reflection)
+        try {
+            Class<?> cls = Class.forName("javasync2.KH2200ShotSync");
+            setStaticField(cls, "lastState", "RUN");
+            setStaticField(cls, "lastStateRu", "Работаем");
+            setStaticField(cls, "lastCycleMs", Long.valueOf(System.currentTimeMillis()));
+            setStaticField(cls, "lastCycleTime", "30.12.26 22:30:00");
+            setStaticField(cls, "lastShot", new byte[]{(byte) 0x89, 'P', 'N', 'G', 1, 2, 3, 4});
+            String kh2200b = get(base + "/kh2200", cookie);
+            check(kh2200b.contains("Работаем (RUN)"), "kh2200 run badge");
+            check(kh2200b.contains("KH2200 (одна на установку)"), "kh2200 single row");
+            check(kh2200b.contains("/kh2200/shot.png"), "kh2200 shot link with data");
+            String[] kh2200ShotResp = getWithContentType(base + "/kh2200/shot.png", cookie);
+            check(kh2200ShotResp[1].startsWith("image/png"), "kh2200 shot served as image/png");
+            String dash10 = get(base + "/", cookie);
+            check(dash10.contains("Установка KH2200"), "dashboard kh2200 card rendered");
+            check(dash10.contains("Работаем"), "dashboard kh2200 card state");
+            // STOP: карточка и страница показывают «Стоим»
+            setStaticField(cls, "lastState", "STOP");
+            setStaticField(cls, "lastStateRu", "Стоим");
+            String kh2200c = get(base + "/kh2200", cookie);
+            check(kh2200c.contains("Стоим (STOP)"), "kh2200 stop badge");
+            String dash11 = get(base + "/", cookie);
+            check(dash11.contains("Установка KH2200"), "dashboard kh2200 stop card");
+        } catch (Throwable t) {
+            check(false, "kh2200 reflection data test: " + t);
+        }
+
         // 34. Файлы: скачивание из настроенных каталогов и загрузка в
         // SetupFileDirectory (белый список расширений, только админ)
         try {
